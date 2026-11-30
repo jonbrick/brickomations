@@ -99,19 +99,7 @@ async function main() {
 
   if (!dryRun) fs.writeFileSync(resetPath, JSON.stringify(reset, null, 2) + "\n");
 
-  const sections = [
-    ...(changes.length > 0 ? ["tasks"] : []),
-    ...(entryResult.changes.length > 0 ? ["events", "trips"] : []),
-  ].join(",");
-  if (sections) {
-    console.log(
-      dryRun
-        ? `\nNext: yarn reset:apply (for real), then yarn push --auto --only=${sections} --dry-run\n`
-        : `\nNext: yarn push --auto --only=${sections} --dry-run, then without --dry-run\n`
-    );
-  } else {
-    console.log("");
-  }
+  console.log("");
 }
 
 main().catch((err) => {
