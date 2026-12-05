@@ -87,15 +87,49 @@ APPLESCRIPT
   rm -f "$script"
 }
 
-# Throttled alert. Re-fires only if the alert key changes.
+# launchd's PATH is minimal; the plists call node by this absolute path too.
+NODE_BIN="${NODE_BIN:-/opt/homebrew/bin/node}"
+if [ ! -x "$NODE_BIN" ]; then
+  NODE_BIN=$(command -v node 2>/dev/null || true)
+fi
+FORMAT_ALERT_JS="$REPO_ROOT/scripts/format-alert.js"
+
+# The phone text: job + state, what happened, time, fix — one per line
+# (scripts/format-alert.js holds the error → plain-English map). If node is
+# missing the alert still goes out, just unformatted.
+#   format_alert <job> <state> <raw> [at] [fix]
+# state: failed | didnt-run | stalled. at: ISO timestamp or epoch seconds.
+# fix: omit to let the formatter pick one; pass "" for none.
+format_alert() {
+  local args=(--job "$1" --state "$2")
+  [ -n "${4:-}" ] && args+=(--at "$4")
+  [ $# -ge 5 ] && args+=(--fix "$5")
+  local msg=""
+  if [ -n "$NODE_BIN" ]; then
+    msg=$("$NODE_BIN" "$FORMAT_ALERT_JS" "${args[@]}" -- "$3" 2>/dev/null)
+  fi
+  if [ -z "$msg" ]; then
+    msg=$(printf '❌ %s %s\n%s' "$1" "$2" "$(printf '%s' "$3" | cut -c1-160)")
+  fi
+  printf '%s' "$msg"
+}
+
+# Throttled alert. Re-fires only if the alert key changes. The raw detail goes
+# to the watchdog log (local/logs/watchdog-stdout.log); the text gets the
+# short form.
+#   alert <job> <state> <key> <raw> [at] [fix]
 alert() {
   local job="$1"
-  local detail="$2"
+  local state="$2"
   local key="$3"
+  local raw="$4"
   local marker="$HEARTBEAT_DIR/.${job}.last-alert"
+  local msg
+  msg=$(format_alert "$job" "$state" "$raw" "${@:5}")
 
   if [ "${WATCHDOG_DRY_RUN:-}" = "1" ]; then
-    send_imessage "[brickomations $(date +%Y-%m-%d)] ${job}: ${detail}  (key=${key})"
+    send_imessage "${msg}
+  (key=${key}; raw: ${raw})"
     return
   fi
 
@@ -103,7 +137,8 @@ alert() {
     return
   fi
 
-  send_imessage "[brickomations $(date +%Y-%m-%d)] ${job}: ${detail}"
+  echo "$(date '+%Y-%m-%d %H:%M:%S') alert ${job} ${state} key=${key}: ${raw}"
+  send_imessage "$msg"
   echo "$key" > "$marker"
 }
 
@@ -154,7 +189,7 @@ check_job() {
       return
     fi
     local key="missed-${most_recent}"
-    alert "$job" "no ping (expected by $(date -r "$most_recent" +%H:%M:%S))" "$key"
+    alert "$job" didnt-run "$key" "No run recorded" "$most_recent" "$(missed_fix "$job")"
     return
   fi
 
@@ -163,7 +198,7 @@ check_job() {
   ping_ts_iso=$(sed -n 's/.*"timestamp":"\([^"]*\)".*/\1/p' "$ping_file")
   if [ -z "$ping_ts_iso" ]; then
     local key="malformed-$(stat -f '%m' "$ping_file")"
-    alert "$job" "ping malformed (no timestamp)" "$key"
+    alert "$job" failed "$key" "Ping file unreadable" "" ""
     return
   fi
 
@@ -179,13 +214,31 @@ check_job() {
   ping_epoch=$(date -j -f "%Y-%m-%dT%H:%M:%S%z" "$ping_ts_normalized" +%s 2>/dev/null || echo 0)
   if [ "$ping_epoch" -lt "$most_recent" ]; then
     local key="missed-${most_recent}"
-    alert "$job" \
-      "stale ping (last $(date -r "$ping_epoch" +%H:%M:%S), expected after $(date -r "$most_recent" +%H:%M:%S))" \
-      "$key"
+    alert "$job" didnt-run "$key" "Last run at $(last_run_label "$ping_epoch")" \
+      "$most_recent" "$(missed_fix "$job")"
     return
   fi
 
   alert_if_failed "$job" "$ping_file" "$ping_ts_iso"
+}
+
+# Why a scheduled job might not have run. Cowork jobs live inside Claude
+# Desktop; everything else is a launchd job.
+missed_fix() {
+  case "$1" in
+    cowork-*) echo "Mini asleep or Claude closed" ;;
+    *)        echo "Mini asleep or job stuck" ;;
+  esac
+}
+
+# "7:02 AM" for today, "Thu 7:02 AM" for an earlier day.
+last_run_label() {
+  local epoch="$1"
+  if [ "$(date -r "$epoch" +%Y-%m-%d)" = "$TODAY" ]; then
+    date -r "$epoch" '+%-I:%M %p'
+  else
+    date -r "$epoch" '+%a %-I:%M %p'
+  fi
 }
 
 # status=failed in a ping file → one alert, keyed on the ping's timestamp.
@@ -204,11 +257,7 @@ alert_if_failed() {
     message=${message//\\\"/\"}
     message=${message//\\\\/\\}
     local key="failed-${ping_ts_iso}"
-    if [ -n "$message" ]; then
-      alert "$job" "status=failed: $message" "$key"
-    else
-      alert "$job" "status=failed" "$key"
-    fi
+    alert "$job" failed "$key" "$message" "$ping_ts_iso"
   fi
 }
 
@@ -271,11 +320,6 @@ GRANOLA_WINDOW_START="07:00"   # local time — the mini wakes 05:15; first cycl
 GRANOLA_WINDOW_END="23:00"     # caffeinate releases 23:30
 GRANOLA_LIVENESS_SEC=7200      # 4 missed 30-min cycles
 GRANOLA_PROGRESS_SEC=$((4 * 86400))
-# launchd's PATH is minimal; the plists call node by this absolute path too.
-NODE_BIN="${NODE_BIN:-/opt/homebrew/bin/node}"
-if [ ! -x "$NODE_BIN" ]; then
-  NODE_BIN=$(command -v node 2>/dev/null || true)
-fi
 
 # granola_field <key> <state> — value of one key=value line from the helper.
 granola_field() {
@@ -290,17 +334,16 @@ granola_field() {
 # Electron app has an "<App> Helper (Renderer)" process only once it has
 # actually initialized, so that's the liveness signal; a bare main process
 # means a blocked launch.
-obsidian_status() {
+#
+# Short Obsidian state for a Granola alert's fix line (the three states above).
+# $1 = what to say when Obsidian is fine, so the problem is the plugin.
+obsidian_fix() {
   if pgrep -fq 'Obsidian Helper \(Renderer\)'; then
-    echo "Obsidian running"
+    echo "Obsidian open, $1"
   elif pgrep -xq Obsidian; then
-    local pid since
-    pid=$(pgrep -xo Obsidian)
-    since=$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/ *$//')
-    since=$(date -j -f '%a %b %d %T %Y' "$since" '+%a %H:%M' 2>/dev/null || echo "?")
-    echo "Obsidian process up since $since but the app never loaded — likely a dialog on the mini's screen"
+    echo "Obsidian stuck on a dialog on the mini's screen"
   else
-    echo "Obsidian NOT running$(apps_hold_note)"
+    echo "Obsidian closed$(apps_hold_note)"
   fi
 }
 
@@ -313,7 +356,7 @@ check_granola_sync() {
   fi
 
   if [ -z "$NODE_BIN" ]; then
-    alert "$job" "node not found (/opt/homebrew/bin/node missing, NODE_BIN unset) — can't read plugin state" "helper-${TODAY}"
+    alert "$job" failed "helper-${TODAY}" "Node not found, can't read Granola state" "" ""
     return
   fi
 
@@ -321,29 +364,27 @@ check_granola_sync() {
   if ! state=$("$NODE_BIN" "$GRANOLA_STATE_JS" "$GRANOLA_PLUGIN_DIR" 2>&1); then
     # A refused read (TCC / permissions) or a crashed helper. Its own alert,
     # so it can never masquerade as "no log" — the confusion of 2026-10-20.
-    alert "$job" "state helper failed: $(printf '%s' "$state" | tail -1 | cut -c1-160)" "helper-${TODAY}"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') granola state helper: $(printf '%s' "$state" | tail -1 | cut -c1-300)"
+    alert "$job" failed "helper-${TODAY}" "Can't read Granola plugin state" "" ""
     return
   fi
 
   if [ "$(granola_field data_json "$state")" != "1" ]; then
-    alert "$job" "plugin data.json missing ($GRANOLA_PLUGIN_DIR/data.json)" "missing-${TODAY}"
+    alert "$job" failed "missing-${TODAY}" "Granola plugin data missing" "" ""
     return
   fi
-
-  local obsidian_state
-  obsidian_state=$(obsidian_status)
 
   # 1. Liveness.
   local log_file log_epoch
   log_file=$(granola_field log_file "$state")
   if [ -z "$log_file" ]; then
-    alert "$job" "no debug log under .obsidian/plugins/granola-sync/logs — plugin not loaded or debug logging off; $obsidian_state" "nolog-${TODAY}"
+    alert "$job" stalled "nolog-${TODAY}" "No Granola sync log" "" "$(obsidian_fix "plugin off or debug logging off")"
     return
   fi
   log_epoch=$(granola_field log_mtime_epoch "$state")
   log_epoch=${log_epoch:-0}
   if [ $((NOW_EPOCH - log_epoch)) -gt "$GRANOLA_LIVENESS_SEC" ]; then
-    alert "$job" "no sync cycle since $(date -r "$log_epoch" '+%a %H:%M'); $obsidian_state" "dead-${TODAY}"
+    alert "$job" stalled "dead-${TODAY}" "No sync since $(last_run_label "$log_epoch")" "" "$(obsidian_fix "check the Granola plugin")"
     return
   fi
 
@@ -360,7 +401,8 @@ check_granola_sync() {
      && [ $((NOW_EPOCH - started_epoch)) -gt 180 ]; then
     local err
     err=$(granola_field block_error "$state")
-    alert "$job" "last cycle $(date -r "$started_epoch" '+%H:%M') did not list notes — API key missing/rejected or network${err:+; $err}" "fail-${TODAY}"
+    [ -n "$err" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') granola last cycle error: $err"
+    alert "$job" failed "fail-${TODAY}" "Couldn't list notes" "$started_epoch" "API key rejected or network down"
     return
   fi
 
@@ -370,7 +412,7 @@ check_granola_sync() {
   if [ -n "$last_ms" ] && [ "$last_ms" -gt 0 ]; then
     local last_s=$((last_ms / 1000))
     if [ $((NOW_EPOCH - last_s)) -gt "$GRANOLA_PROGRESS_SEC" ]; then
-      alert "$job" "cycles run but no note written since $(date -r "$last_s" '+%Y-%m-%d %H:%M') — check API key scope / Granola" "stale-${last_ms}-${TODAY}"
+      alert "$job" stalled "stale-${last_ms}-${TODAY}" "No new notes since $(last_run_label "$last_s")" "" "Check the Granola API key"
     fi
   fi
 }
