@@ -63,6 +63,11 @@ cd ~/projects/brickomations && yarn collect
                             # --source= / date flags skip their prompt.
                             # PROMPTS
 
+wow                         # Mac mini only (the WoW tracker lives there).
+                            # collect --source=wow, then update
+                            # --source=steam. takes --from= / --to=.
+                            # shell function in ~/.zshrc. no prompts
+
 cd ~/projects/brickomations && yarn journal:import
                             # 5MJ export in _journal-inbox/ →
                             # data/journal.json. empty inbox is a safe
@@ -71,6 +76,8 @@ cd ~/projects/brickomations && yarn journal:import
 
 --source ids: oura strava withings bloodPressure steam wow githubPersonal
 githubWork (+ medications supplements events trips on update only).
+wow is collect only: WoW sessions land in the shared video games DB, so
+their calendar events come from `yarn update --source=steam`.
 
 No meditation collector exists — that calendar is hand-filled.
 
