@@ -11,6 +11,7 @@ const {
   getDayAbbreviation,
   isDateInWeek,
   calculateCalendarData,
+  withSleepHoursAsleep,
   formatBlocksWithTimeRanges,
   formatTasksByDay,
   stripKnownCalendarSummaryEmoji,
@@ -211,16 +212,17 @@ function transformCalendarEventsToRecapData(
         "personal"
       );
 
-      // Calculate from filtered events
+      // Calculate from filtered events. Hours = time asleep (from the Oura
+      // title), not the block's bedtime → wake span (time in bed).
       const earlyWakeup = calculateCalendarData(
-        earlyWakeupFiltered,
+        earlyWakeupFiltered.map(withSleepHoursAsleep),
         weekStartDate,
         weekEndDate,
         true,
         false
       );
       const sleepIn = calculateCalendarData(
-        sleepInFiltered,
+        sleepInFiltered.map(withSleepHoursAsleep),
         weekStartDate,
         weekEndDate,
         true,

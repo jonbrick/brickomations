@@ -136,6 +136,23 @@ function calculateCalendarData(
 }
 
 /**
+ * Hours actually asleep for one sleep calendar event.
+ *
+ * The event block spans bedtime → wake (time in bed); Oura's time asleep is in
+ * the title, "🛏️ Sleep - 6.8hrs (88% efficiency)". Weekly sleep hours read time
+ * asleep. Hand-made events with no hours in the title ("Sleep in") fall back to
+ * the block's span.
+ *
+ * @param {Object} event - Calendar event with summary and durationHours
+ * @returns {Object} Copy of the event with durationHours = hours asleep
+ */
+function withSleepHoursAsleep(event) {
+  const match = /Sleep - (\d+(?:\.\d+)?)\s*hrs/i.exec(event.summary || "");
+  if (!match) return event;
+  return { ...event, durationHours: parseFloat(match[1]) };
+}
+
+/**
  * Format time range with smart am/pm display
  * @param {Date} start - Start time
  * @param {Date} end - End time
@@ -316,6 +333,7 @@ module.exports = {
   getDayAbbreviation,
   isDateInWeek,
   calculateCalendarData,
+  withSleepHoursAsleep,
   formatBlocksWithTimeRanges,
   formatTasksByDay,
   stripKnownCalendarSummaryEmoji,
