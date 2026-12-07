@@ -130,7 +130,10 @@ const CALENDARS = {
     ignoreAllDayEvents: true,
     dateLogic: "end",
     // Special case: sleepHoursTotal is aggregated across both normalWakeUp + sleepIn
-    // That's why it uses "sleepHoursTotal" instead of "sleepInHoursTotal"
+    // That's why it uses "sleepHoursTotal" instead of "sleepInHoursTotal".
+    // It sums time ASLEEP (Oura's hours, read from the event title), not the
+    // block's bedtime → wake span — that's time in bed, written out in the
+    // event description instead. See withSleepHoursAsleep.
     dataFields: [
       ...FIELD_TEMPLATES.sleepDays("sleepIn", "Sleep In"),
       {

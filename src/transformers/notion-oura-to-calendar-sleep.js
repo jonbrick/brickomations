@@ -5,6 +5,20 @@ const { SUMMARY_GROUPS } = require("../config/unified-sources");
 const { resolveCalendarId } = require("../utils/calendar-mapper");
 
 /**
+ * Time in bed (bedtime → wake), formatted like the title's hours: "8.4hrs".
+ * The title carries time asleep; this line carries the block's span.
+ *
+ * @param {string} bedtimeRaw - ISO bedtime
+ * @param {string} wakeTimeRaw - ISO wake time
+ * @returns {string} e.g. "8.4hrs", or "N/A" when either time is missing
+ */
+function formatTimeInBed(bedtimeRaw, wakeTimeRaw) {
+  const ms = new Date(wakeTimeRaw) - new Date(bedtimeRaw);
+  if (!bedtimeRaw || !wakeTimeRaw || isNaN(ms) || ms <= 0) return "N/A";
+  return `${parseFloat((ms / 3600000).toFixed(1))}hrs`;
+}
+
+/**
  * Format sleep stages breakdown for event description
  *
  * @param {Object} sleepRecord - Notion sleep record with extracted properties
@@ -78,6 +92,7 @@ function formatSleepStages(sleepRecord, sleepRepo) {
 
 Bedtime: ${bedtime}
 Wake Time: ${wakeTime}
+Time in Bed: ${formatTimeInBed(bedtimeRaw, wakeTimeRaw)}
 
 Sleep Stages:
 • Deep: ${deepSleep} min
@@ -162,4 +177,5 @@ function transformSleepToCalendarEvent(sleepRecord, sleepRepo) {
 module.exports = {
   transformSleepToCalendarEvent,
   formatSleepStages,
+  formatTimeInBed,
 };
