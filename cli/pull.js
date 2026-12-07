@@ -25,6 +25,16 @@ const { blocksToMarkdown } = require("../src/utils/notion-content");
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
 const DATA_DIR = path.join(__dirname, "..", "data");
 const LOCAL_DIR = path.join(__dirname, "..", "local");
+const { findUnknownArgs } = require("../src/utils/cli-flags");
+
+const ALLOWED_FLAGS = ["--auto"];
+const unknownArgs = findUnknownArgs(process.argv.slice(2), ALLOWED_FLAGS);
+if (unknownArgs.length > 0) {
+  console.error(
+    `❌ yarn pull doesn't take ${unknownArgs.join(" ")} — it accepts only ${ALLOWED_FLAGS.join(", ")}. Nothing was pulled.`
+  );
+  process.exit(1);
+}
 const autoMode = process.argv.includes("--auto");
 
 const NYC_DATABASES = {

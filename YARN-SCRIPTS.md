@@ -88,7 +88,9 @@ cd ~/projects/brickomations && yarn pull --auto
                             # Notion → local data/*.json (tasks, rocks,
                             # plans, retros, goals, projects). MINI ONLY —
                             # racing iCloud from the MacBook corrupts
-                            # data/. no prompts
+                            # data/. no prompts. --auto is its only
+                            # flag — anything else (e.g. --only=) exits 1
+                            # before pulling
 
 cd ~/projects/brickomations && yarn pull:linear
                             # Linear → Notion (assigned issues → 2026
