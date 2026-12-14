@@ -3,7 +3,7 @@
  * @layer 1 - Integration (CLI)
  *
  * Reset view: what `/reset-today` settles — the past 7 days through
- * yesterday (rolling, across week boundaries). Prints two numbered lists and
+ * yesterday (rolling, across week boundaries). Prints four numbered lists and
  * writes them to local/reset/<today>.json for the skill to answer.
  *
  *   1. Open tasks — 2026 Tasks rows due in the window, not Done (data/life.json)
@@ -14,6 +14,11 @@
  *        open → auto habit with no actual
  *   3. Events & trips — rows whose last day fell in the window but are still
  *      open (Scheduled, To Book, …) in data/plan.json
+ *   4. Health gaps — days in the window a hand-tracked source was left dark:
+ *      meds / supps (data/collected.json), sober / drinking and sleep nights
+ *      (data/calendar.json). Same rules as retro-readiness — both read
+ *      src/utils/health-gaps.js. Answers don't go through reset:apply: the
+ *      skill writes them for push-health-ticks.js / push-personal-cal-events.js.
  *
  * Read-only against Notion and the calendar. Run after `yarn pull:linear &&
  * yarn pull --auto` so the tasks are current.
@@ -27,6 +32,7 @@ const path = require("path");
 const GoogleCalendarService = require("../src/services/GoogleCalendarService");
 const { readFileSyncRetry } = require("../src/utils/fs-retry");
 const { isPlanned } = require("../src/utils/planned-events");
+const { healthGaps, gapItems } = require("../src/utils/health-gaps");
 const {
   todayString,
   resetWindow,
@@ -58,6 +64,18 @@ function timeLabel(start) {
   return String(start).includes("T") ? String(start).slice(11, 16) : "all day";
 }
 
+/** Every YYYY-MM-DD in the window, inclusive. */
+function windowDays(window) {
+  const out = [];
+  const d = new Date(`${window.start}T12:00:00Z`);
+  const stop = new Date(`${window.end}T12:00:00Z`);
+  while (d <= stop) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+}
+
 const VERDICT_LABEL = { done: "✓ done", ask: "? ask", open: "✗ not done" };
 
 async function main() {
@@ -67,6 +85,7 @@ async function main() {
   const life = readData("life.json");
   const plan = readData("plan.json");
   const calendarData = readData("calendar.json");
+  const collected = readData("collected.json");
 
   const mainCal = process.env.PERSONAL_MAIN_CALENDAR_ID;
   if (!mainCal) throw new Error("Missing env: PERSONAL_MAIN_CALENDAR_ID");
@@ -106,11 +125,20 @@ async function main() {
     console.log(`  ${String(e.n).padStart(2)}. ${dayLabel(e.date)}${span} · ${e.title} · ${e.kind} · ${e.status || "no status"}`);
   }
 
+  const health = gapItems(healthGaps({ collected, calendar: calendarData }, windowDays(window))).map(
+    (h, i) => ({ n: i + 1, ...h })
+  );
+  console.log(`\nHEALTH GAPS (${health.length})`);
+  if (health.length === 0) console.log("  none");
+  for (const h of health) {
+    console.log(`  ${String(h.n).padStart(2)}. ${dayLabel(h.date)} · ${h.source} · ${h.gap}`);
+  }
+
   fs.mkdirSync(RESET_DIR, { recursive: true });
   const outPath = path.join(RESET_DIR, `${today}.json`);
   fs.writeFileSync(
     outPath,
-    JSON.stringify({ today, window, generatedAt: new Date().toISOString(), tasks, blocks, entries }, null, 2) + "\n"
+    JSON.stringify({ today, window, generatedAt: new Date().toISOString(), tasks, blocks, entries, health }, null, 2) + "\n"
   );
   console.log(`\n📝 ${path.relative(process.cwd(), outPath)}\n`);
 }

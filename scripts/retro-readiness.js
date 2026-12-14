@@ -4,8 +4,9 @@
 //
 // Also prints a per-source Gaps block — the days a tracker was left dark —
 // so /retro-week can ask "fill these first, or run on what's there?" BEFORE
-// the walk, instead of tripping over holes at Beat 9. Sources and what counts
-// as dark:
+// the walk, instead of tripping over holes at Beat 9. Meds / supps / sleep /
+// alcohol come from src/utils/health-gaps.js (shared with reset:view). Sources
+// and what counts as dark:
 //   Meds / Supps  collected.json rows, read through the DB's own Status
 //                 formula (src/utils/day-status.js): "not logged" is dark; a
 //                 day with one batch logged and the other still pending is
@@ -19,6 +20,8 @@
 //                 distinct dates with a record vs. the 7 nights. Oura reaches
 //                 the calendar via collect → Notion → calendar → pull, so a
 //                 ring synced today may land tomorrow.
+//   Alcohol       calendar.json sober + drinking: a day with no all-day event
+//                 on either calendar.
 //   Journal       journal.json entries whose wins AND improvements are empty —
 //                 the evening half of 5MJ never happened (a 7/7 count hides it).
 //   Events        plan.json 🎟️ events joined to the week whose end date has
@@ -45,7 +48,7 @@ const journal = require("../data/journal.json");
 const plan = require("../data/plan.json");
 const collected = require("../data/collected.json");
 const calendar = require("../data/calendar.json");
-const { classifyDayStatus } = require("../src/utils/day-status");
+const { healthGaps } = require("../src/utils/health-gaps");
 
 const weeks = plan.weeks || [];
 const journalEntries = journal.entries || [];
@@ -105,55 +108,6 @@ function describeDays(days, weekDays) {
 }
 
 // ---- gap detectors --------------------------------------------------------
-
-/**
- * Split a tracker's elapsed days into the two kinds of gap: `dark` (no row, or
- * Status "not logged") and `pending` (one batch logged, the other still open).
- * Rows without a Status value — pulled before the column existed — fall back
- * to the checkboxes: dark when no box is checked and no list has items.
- */
-function trackerGaps(rows, weekDays, boxes, lists = []) {
-  const byDate = new Map();
-  for (const r of rows || []) {
-    const d = dateOnly(r.Date);
-    if (d) byDate.set(d, r);
-  }
-  const dark = [];
-  const pending = [];
-  for (const d of weekDays) {
-    const r = byDate.get(d);
-    if (!r) {
-      dark.push(d);
-      continue;
-    }
-    const status = classifyDayStatus(r.Status);
-    if (status.kind !== "missing") {
-      if (status.kind === "not-logged") dark.push(d);
-      else if (status.kind === "pending") pending.push(d);
-      continue;
-    }
-    const anyBox = boxes.some((b) => r[b] === true);
-    const anyList = lists.some((l) => Array.isArray(r[l]) && r[l].length > 0);
-    if (!anyBox && !anyList) dark.push(d);
-  }
-  return { dark, pending };
-}
-
-/** Distinct week dates carrying an Oura sleep record (either wake-up calendar). */
-function sleepNights(weekDays) {
-  // Sleep records are bedtime-stamped; a night belongs to the morning it
-  // precedes, so key on the wake date (end), never the bedtime date (start).
-  // A late night (bed after midnight) would otherwise land on the next day,
-  // and two nights could collapse onto one date.
-  const dates = new Set();
-  for (const key of ["normalWakeUp", "sleepIn"]) {
-    for (const e of calendar[key] || []) {
-      const d = dateOnly(e.end) || dateOnly(e.start);
-      if (d && weekDays.includes(d)) dates.add(d);
-    }
-  }
-  return weekDays.filter((d) => dates.has(d));
-}
 
 /** Journal entries in the week whose evening half (wins + improvements) is empty. */
 function emptyEveningDays(startDate, endDate) {
@@ -270,24 +224,14 @@ for (let wk = start; wk <= end; wk++) {
     const evenings = emptyEveningDays(startDate, lastDay);
     if (evenings.length) gaps.push(`Journal   evening half empty ${describeDays(evenings, elapsed)}`);
 
-    const meds = trackerGaps(collected.medications, elapsed, [
-      "AM Meds", "PM Meds", "AM Meds Skipped", "PM Meds Skipped", "No Meds",
-    ]);
-    if (meds.dark.length) gaps.push(`Meds      not logged ${describeDays(meds.dark, elapsed)}`);
-    if (meds.pending.length) gaps.push(`Meds      half logged ${describeDays(meds.pending, elapsed)}`);
-
-    const supps = trackerGaps(
-      collected.supplements, elapsed,
-      ["AM Supps", "PM Supps", "AM Supps Skipped", "PM Supps Skipped", "No Supps"],
-      ["AM Skipped", "PM Skipped"]
-    );
-    if (supps.dark.length) gaps.push(`Supps     not logged ${describeDays(supps.dark, elapsed)}`);
-    if (supps.pending.length) gaps.push(`Supps     half logged ${describeDays(supps.pending, elapsed)}`);
-
-    const nights = sleepNights(elapsed);
-    if (nights.length < n) {
-      const missing = elapsed.filter((d) => !nights.includes(d));
-      gaps.push(`Sleep     ${nights.length}/${n} nights recorded — none ${describeDays(missing, elapsed)}`);
+    const h = healthGaps({ collected, calendar }, elapsed);
+    if (h.meds.dark.length) gaps.push(`Meds      not logged ${describeDays(h.meds.dark, elapsed)}`);
+    if (h.meds.pending.length) gaps.push(`Meds      half logged ${describeDays(h.meds.pending, elapsed)}`);
+    if (h.supps.dark.length) gaps.push(`Supps     not logged ${describeDays(h.supps.dark, elapsed)}`);
+    if (h.supps.pending.length) gaps.push(`Supps     half logged ${describeDays(h.supps.pending, elapsed)}`);
+    if (h.alcohol.length) gaps.push(`Alcohol   no sober / drinking day ${describeDays(h.alcohol, elapsed)}`);
+    if (h.sleep.length) {
+      gaps.push(`Sleep     ${n - h.sleep.length}/${n} nights recorded — none ${describeDays(h.sleep, elapsed)}`);
     }
 
     const openEvents = openPastEvents(w, lastDay);
