@@ -37,6 +37,17 @@ module.exports = {
     assertEqual(wed.end, "2026-11-17");
   },
 
+  "--from overrides the default: from that day through yesterday": () => {
+    const w = resetWindow("2026-12-14", "2026-12-01");
+    assertEqual(w.start, "2026-12-01");
+    assertEqual(w.end, "2026-12-13");
+    for (const bad of ["12/01", "2026-12-14", "2026-12-20"]) {
+      let threw = false;
+      try { resetWindow("2026-12-14", bad); } catch { threw = true; }
+      assertEqual(threw, true, `--from ${bad} should be refused`);
+    }
+  },
+
   "today is New York's date, not UTC's": () => {
     // 02:00 UTC Mon = 21:00 Sun in New York
     assertEqual(todayString(new Date("2026-11-16T02:00:00Z")), "2026-11-15");

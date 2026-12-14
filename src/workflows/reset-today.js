@@ -39,8 +39,17 @@ function shiftDate(ymd, days) {
 }
 
 /** The past 7 days through yesterday. */
-function resetWindow(today) {
-  return { start: shiftDate(today, -WINDOW_DAYS), end: shiftDate(today, -1) };
+/**
+ * The reset window: the past 7 days through yesterday, or — with `from` —
+ * `from` through yesterday (override the default, e.g. to reach a backlog
+ * older than a week). `from` must be a YYYY-MM-DD before today.
+ */
+function resetWindow(today, from) {
+  const end = shiftDate(today, -1);
+  if (from === undefined) return { start: shiftDate(today, -WINDOW_DAYS), end };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new Error(`--from must be YYYY-MM-DD, got "${from}"`);
+  if (from > end) throw new Error(`--from ${from} must be before today (${today})`);
+  return { start: from, end };
 }
 
 function inWindow(date, window) {
