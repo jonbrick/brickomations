@@ -15,7 +15,9 @@
  * rows are never edited locally — the next pull:linear would overwrite them —
  * so their moves are reported for the skill to make in Linear. Event and
  * trip writes land in data/plan.json (Date / Status); `yarn push
- * --only=events,trips` carries them to Notion.
+ * --only=events,trips` carries them to Notion. New done tasks (things that
+ * happened with no task) are staged as life.json rows marked `_create`;
+ * `yarn push --only=tasks` creates them in Notion.
  */
 
 const { classify, findActual, localDate } = require("../utils/planned-events");
@@ -239,6 +241,79 @@ function applyEntryAnswers(planEvents, planTrips, items) {
   return { changes, skipped };
 }
 
+// Fields a staged create may set, with their Notion property types — push
+// reads `_propertyTypes` to format them.
+const CREATE_TYPES = {
+  Task: "title",
+  "Due Date": "date",
+  Status: "status",
+  Category: "select",
+  "PERSONAL Category": "select",
+  "WORK Category": "select",
+};
+
+function titleKey(title) {
+  return String(title || "").trim().toLowerCase();
+}
+
+/**
+ * Stage answered create items as new life.json task rows, in place — always
+ * 🟢 Done: these are things that happened with no task. Rows carry
+ * `_create: true` and no `_notionId`; `yarn push --only=tasks` creates them
+ * and writes the new id back. A row already due that day with the same title
+ * (case-insensitive) is a dupe and skipped, so a re-run never doubles one.
+ * Item: { n, action: "create", title, date, category, personalCategory?, workCategory? }
+ * @returns {{changes: Array, skipped: Array}}
+ */
+function applyCreateAnswers(lifeTasks, items) {
+  const changes = [];
+  const skipped = [];
+
+  for (const item of items || []) {
+    if (item.action !== "create" || item.applied) continue;
+    const title = String(item.title || "").trim();
+    if (!title) {
+      skipped.push({ n: item.n, title: "(untitled)", reason: "title is required" });
+      continue;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date || "")) {
+      skipped.push({ n: item.n, title, reason: `date must be YYYY-MM-DD (got ${JSON.stringify(item.date)})` });
+      continue;
+    }
+    if (!item.category) {
+      skipped.push({ n: item.n, title, reason: "category is required" });
+      continue;
+    }
+    const dupe = lifeTasks.find(
+      (t) => titleKey(t.Task) === titleKey(title) && String(t["Due Date"] || "").slice(0, 10) === item.date
+    );
+    if (dupe) {
+      skipped.push({ n: item.n, title, reason: `already in data/life.json on ${item.date}` });
+      continue;
+    }
+    const row = {
+      _create: true,
+      _titleKey: "Task",
+      _propertyTypes: { ...CREATE_TYPES },
+      Task: title,
+      "Due Date": item.date,
+      Status: DONE_STATUS,
+      Category: item.category,
+    };
+    if (item.personalCategory) row["PERSONAL Category"] = item.personalCategory;
+    if (item.workCategory) row["WORK Category"] = item.workCategory;
+    lifeTasks.push(row);
+    changes.push({
+      n: item.n,
+      title,
+      date: item.date,
+      category: [item.category, item.personalCategory || item.workCategory].filter(Boolean).join(" / "),
+    });
+  }
+
+  return { changes, skipped };
+}
+
 module.exports = {
   DONE_STATUS,
   WONT_DO_STATUS,
@@ -251,4 +326,5 @@ module.exports = {
   numberItems,
   applyTaskAnswers,
   applyEntryAnswers,
+  applyCreateAnswers,
 };

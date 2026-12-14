@@ -9,6 +9,9 @@
  *            Notion is updated by the push that follows:
  *              yarn push --auto --only=tasks
  *            Linear-born rows are skipped and listed — they move in Linear.
+ *   Creates → new 🟢 Done rows appended to data/life.json, marked `_create`;
+ *            the same push creates them in Notion (things that happened
+ *            with no task). A same-title row due that day is skipped.
  *   Blocks → the main personal calendar directly (delete / move to a habit
  *            calendar / reschedule), each re-checked as a live `Planned:`
  *            event first.
@@ -17,6 +20,8 @@
  *
  * Item answers:
  *   task:  { "action": "done" }  |  { "action": "date", "date": "YYYY-MM-DD" }
+ *   create: { "action": "create", "title": "…", "date": "YYYY-MM-DD",
+ *             "category": "🌱 Personal", "personalCategory"?: "…", "workCategory"?: "…" }
  *   block: { "action": "delete" }
  *          { "action": "move", "targetKey": "cooking", "newSummary": "Roast chicken" }
  *          { "action": "reschedule", "newStart": "<ISO>", "newEnd": "<ISO>" }
@@ -34,7 +39,7 @@ const path = require("path");
 const GoogleCalendarService = require("../src/services/GoogleCalendarService");
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
 const { applyPlannedAction } = require("../src/workflows/planned-event-actions");
-const { todayString, applyTaskAnswers, applyEntryAnswers } = require("../src/workflows/reset-today");
+const { todayString, applyTaskAnswers, applyEntryAnswers, applyCreateAnswers } = require("../src/workflows/reset-today");
 
 const LIFE_PATH = path.join(__dirname, "..", "data", "life.json");
 const PLAN_PATH = path.join(__dirname, "..", "data", "plan.json");
@@ -63,10 +68,19 @@ async function main() {
   for (const c of changes) console.log(`  ${String(c.n).padStart(2)}. ${c.title} · ${c.field} ${c.from} → ${c.to}`);
   for (const s of skipped) console.log(`  ${String(s.n).padStart(2)}. ⏭️  ${s.title} — ${s.reason}`);
 
-  if (!dryRun && changes.length > 0) {
+  // New done tasks → data/life.json, created in Notion by the push
+  const createResult = applyCreateAnswers(life.tasks, reset.creates);
+
+  console.log(`\nNEW TASKS → data/life.json (${createResult.changes.length})`);
+  for (const c of createResult.changes) console.log(`  ${String(c.n).padStart(2)}. + ${c.title} · ${c.date} · ${c.category} · 🟢 Done`);
+  for (const s of createResult.skipped) console.log(`  ${String(s.n).padStart(2)}. ⏭️  ${s.title} — ${s.reason}`);
+
+  if (!dryRun && changes.length + createResult.changes.length > 0) {
     writeFileSyncRetry(LIFE_PATH, JSON.stringify(life, null, 2));
     const done = new Set(changes.map((c) => c.n));
     for (const t of reset.tasks) if (done.has(t.n)) t.applied = stamp;
+    const created = new Set(createResult.changes.map((c) => c.n));
+    for (const c of reset.creates || []) if (created.has(c.n)) c.applied = stamp;
   }
 
   // Events & trips → data/plan.json
