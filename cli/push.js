@@ -175,7 +175,8 @@ function buildPropertiesFromRecord(record, { pushDates = false } = {}) {
 
 /**
  * Push an array of records to Notion
- * @param {Array} records - Records with _notionId
+ * @param {Array} records - Records with _notionId (2026 Tasks rows staged
+ *   with `_create` and no id are created; other id-less records are skipped)
  * @param {string} label - Display label for logging
  * @param {Object} spinner - CLI spinner
  * @param {string|null} configKey - Optional config key for property type detection
@@ -206,14 +207,38 @@ async function pushRecords(records, label, spinner, configKey = null) {
     }
 
     if (!notionId) {
-      // New record - would need to create
+      // Creates are opt-in: only 2026 Tasks rows staged with `_create`
+      // (reset:apply's new done tasks). Anything else without an id is skipped.
+      const creatable = configKey === "tasks" && record._create === true;
+      const name =
+        (record._titleKey && record[record._titleKey]) ||
+        Object.values(properties).find((v) => typeof v === "string") ||
+        "(unnamed)";
       if (dryRun) {
-        const name = Object.values(properties).find((v) => typeof v === "string") || "(unnamed)";
-        console.log(`  + Would create: ${name}`);
-        results.created++;
-      } else {
-        // Skip creation for now - v1 only updates existing records
+        console.log(`  + Would create: ${name}${creatable ? "" : " (skipped — not staged with _create)"}`);
+        if (creatable) results.created++;
+        else results.skipped++;
+        continue;
+      }
+      if (!creatable) {
         results.skipped++;
+        continue;
+      }
+      const databaseId = process.env.TASKS_DATABASE_ID;
+      if (!databaseId) throw new Error("TASKS_DATABASE_ID is required to create tasks");
+      try {
+        spinner.start(`Creating ${label}...`);
+        // One attempt — writes never retry (a retried create can duplicate).
+        const page = await db.createPage(databaseId, properties, [], configKey);
+        record._notionId = page.id;
+        delete record._create;
+        record._hash = computeHash(record);
+        results.created++;
+        spinner.stop(`  + Created: ${name}`);
+        await delay(config.sources.rateLimits.notion.backoffMs);
+      } catch (error) {
+        results.errors++;
+        spinner.stop(`  ✗ Failed to create ${name}: ${error.message}`);
       }
       continue;
     }
@@ -241,7 +266,7 @@ async function pushRecords(records, label, spinner, configKey = null) {
 
   spinner.stop();
   console.log(
-    `  ✓ ${label}: ${results.updated} updated, ${results.skipped} skipped, ${results.errors} errors`
+    `  ✓ ${label}: ${results.updated} updated, ${results.created} created, ${results.skipped} skipped, ${results.errors} errors`
   );
 
   return results;
@@ -419,13 +444,21 @@ async function pushLifeData(spinner, { tasksOnly = false } = {}) {
   if (!data) return;
 
   console.log(tasksOnly ? "\nPushing tasks..." : "\nPushing life data...");
+  let created = 0;
 
   for (const [key, records] of Object.entries(data)) {
     if (key === "_meta") continue;
     if (!Array.isArray(records)) continue;
     if (tasksOnly && key !== "tasks") continue;
     const configKey = LIFE_CONFIG_KEYS[key] || null;
-    await pushRecords(records, key, spinner, configKey);
+    const results = await pushRecords(records, key, spinner, configKey);
+    if (results.created > 0) created += results.created;
+  }
+
+  // Created rows now carry their Notion id — write it back so a re-run
+  // updates them instead of creating them again.
+  if (created > 0 && !dryRun) {
+    writeFileSyncRetry(path.join(DATA_DIR, "life.json"), JSON.stringify(data, null, 2));
   }
 
   // Push task content changes

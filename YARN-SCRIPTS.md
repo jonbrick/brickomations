@@ -127,7 +127,10 @@ cd ~/projects/brickomations && yarn push --auto --only=tasks
                             # retro, life, tasks, events, trips). tasks =
                             # life.json's 2026 Tasks only; events / trips =
                             # plan.json's Events / Trips only; dates
-                            # included — what /reset-today pushes.
+                            # included — what /reset-today pushes. Creates
+                            # only 2026 Tasks rows staged with _create (from
+                            # reset:apply) and writes the new id back;
+                            # other rows without an id are skipped.
                             # --dry-run previews.
                             # no prompts
 
@@ -174,6 +177,8 @@ cd ~/projects/brickomations && yarn reset:view
 cd ~/projects/brickomations && yarn reset:apply [--dry-run]
                             # carries out the answers in
                             # local/reset/<today>.json: tasks → data/life.json,
+                            # new done tasks ("creates") → new life.json rows
+                            # marked _create (same-title row that day skipped),
                             # events / trips → data/plan.json (then yarn push
                             # --auto --only=tasks,events,trips), blocks →
                             # the calendar directly. Linear-born rows are

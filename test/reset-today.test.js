@@ -12,6 +12,7 @@ const {
   applyTaskAnswers,
   openEntries,
   applyEntryAnswers,
+  applyCreateAnswers,
   WONT_DO_STATUS,
 } = require("../src/workflows/reset-today");
 const { findActual } = require("../src/utils/planned-events");
@@ -119,6 +120,29 @@ module.exports = {
     assertEqual(life[2]["Due Date"], "2026-11-09");
     assertEqual(life[3]["Due Date"], "2026-11-14");
     assertEqual(skipped.map((s) => s.n).join(","), "3,4,6");
+  },
+
+  "applyCreateAnswers stages new done rows marked _create; skips dupes, bad input, applied": () => {
+    const life = [task({ _notionId: "a", Task: "Dinner at Naya", "Due Date": "2026-11-12", Status: DONE_STATUS })];
+    const { changes, skipped } = applyCreateAnswers(life, [
+      { n: 1, action: "create", title: "Drinks with Nick", date: "2026-11-13", category: "🍻 Interpersonal" },
+      { n: 2, action: "create", title: "Cooked chili", date: "2026-11-11", category: "🌱 Personal", personalCategory: "🍗 Cooking" },
+      { n: 3, action: "create", title: "dinner at naya ", date: "2026-11-12", category: "🌱 Personal" },
+      { n: 4, action: "create", title: "Bad date", date: "Wed", category: "🌱 Personal" },
+      { n: 5, action: "create", title: "No category", date: "2026-11-11" },
+      { n: 6, action: "create", title: "Already done", date: "2026-11-11", category: "🌱 Personal", applied: "earlier" },
+      { n: 7, action: "create", title: "Drinks with Nick", date: "2026-11-13", category: "🍻 Interpersonal" },
+    ]);
+    assertEqual(changes.map((c) => c.n).join(","), "1,2");
+    assertEqual(skipped.map((s) => s.n).join(","), "3,4,5,7");
+    assertEqual(life.length, 3);
+    const chili = life[2];
+    assert(chili._create === true && !chili._notionId, "staged for create, no id");
+    assertEqual(chili.Status, DONE_STATUS);
+    assertEqual(chili["PERSONAL Category"], "🍗 Cooking");
+    assertEqual(chili._propertyTypes.Task, "title");
+    assertEqual(chili._propertyTypes["Due Date"], "date");
+    assertEqual(changes[1].category, "🌱 Personal / 🍗 Cooking");
   },
 
   "open entries: past their last day, not settled; a trip under way is not stale": () => {
