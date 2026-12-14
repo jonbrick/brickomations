@@ -12,16 +12,17 @@
  *       "summary":     "Event title",                      // required
  *       "start":       "2026-06-16T18:00:00-04:00",        // required (ISO with TZ; date-only = all-day)
  *       "end":         "2026-06-16T20:00:00-04:00",        // required
- *       "calendar":    "jonbrick09@gmail.com",             // required (cal ID, email, or alias "sober" / "drinking")
+ *       "calendar":    "jonbrick09@gmail.com",             // required (cal ID, email, or a CALENDARS key, e.g. "sober" / "sleepIn")
  *       "description": "...",                              // optional
  *       "location":    "...",                              // optional
  *       "action":      "create"                            // optional: "create" (default) | "delete"
  *     }
  *   ]
  *
- * Aliases: "sober" / "drinking" resolve to SOBER_CALENDAR_ID / DRINKING_CALENDAR_ID
- * from .env, so skill-written JSON never carries a calendar ID. A missing env
- * var fails the whole run before any write.
+ * Calendar keys: any CALENDARS key in src/config/unified-sources.js ("sober",
+ * "drinking", "normalWakeUp", "sleepIn", …) resolves to its .env var via
+ * src/utils/calendar-alias.js, so skill-written JSON never carries a calendar
+ * ID. A missing env var fails the whole run before any write.
  *
  * Idempotent both ways: a create is skipped when an event with the same
  * calendar/start/end (±60 sec window) already exists; a delete matches the
@@ -63,19 +64,10 @@ if (!Array.isArray(events)) {
 
 const TIME_ZONE = "America/New_York";
 
-// `calendar` may be an alias for the two cals whose IDs live only in .env.
-const CALENDAR_ALIASES = {
-  sober: "SOBER_CALENDAR_ID",
-  drinking: "DRINKING_CALENDAR_ID",
-};
-
-function resolveCalendar(value) {
-  const envVar = CALENDAR_ALIASES[String(value).toLowerCase()];
-  if (!envVar) return value;
-  const id = process.env[envVar];
-  if (!id) throw new Error(`calendar alias "${value}" needs ${envVar} in .env`);
-  return id;
-}
+// `calendar` may be any CALENDARS key from unified-sources ("sober",
+// "drinking", "normalWakeUp", "sleepIn", …) — resolved from .env here, so
+// skill-written JSON never carries a calendar id.
+const { resolveCalendar } = require("../src/utils/calendar-alias");
 
 // Resolve every alias before any write — a bad alias fails the run, never half of it.
 try {

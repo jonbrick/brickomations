@@ -11,15 +11,11 @@
 
 const PLANNED_PREFIX = "Planned:";
 
-// Manual-habit target calendars: callers carry a key, the id is resolved from
-// .env at write time so calendar ids never leave it.
-const TARGET_CALENDARS = {
-  cooking: "COOKING_CALENDAR_ID",
-  reading: "READING_CALENDAR_ID",
-  music: "MUSIC_CALENDAR_ID",
-  art: "ART_CALENDAR_ID",
-  meditation: "MEDITATION_CALENDAR_ID",
-};
+// Manual-habit calendars a Planned: block may be moved onto. Keys are
+// CALENDARS keys; the id resolves from .env at write time through
+// utils/calendar-alias, so calendar ids never leave it. The list is the
+// guard — an auto-tracked calendar (workout, sleep) is never a move target.
+const MOVE_TARGETS = ["cooking", "reading", "music", "art", "meditation"];
 
 // Where a habit's actual lands in data/calendar.json, by habit type.
 const ACTUAL_KEYS = {
@@ -90,7 +86,7 @@ function findActual(calendarData, habitType, date) {
 
 module.exports = {
   PLANNED_PREFIX,
-  TARGET_CALENDARS,
+  MOVE_TARGETS,
   ACTUAL_KEYS,
   isPlanned,
   stripPlanned,
