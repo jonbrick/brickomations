@@ -15,7 +15,8 @@
  * stale id can't touch a real event. Returns structured data — callers print.
  */
 
-const { TARGET_CALENDARS, isPlanned, stripPlanned } = require("../utils/planned-events");
+const { MOVE_TARGETS, isPlanned, stripPlanned } = require("../utils/planned-events");
+const { calendarEnvVar } = require("../utils/calendar-alias");
 
 /** Re-fetch and confirm the event is still a Planned placeholder. */
 async function guard(svc, calendarId, id) {
@@ -75,7 +76,7 @@ async function applyPlannedAction(svc, calendarId, item, { dryRun = false } = {}
   }
 
   if (action === "move") {
-    const envVar = TARGET_CALENDARS[item.targetKey];
+    const envVar = MOVE_TARGETS.includes(item.targetKey) && calendarEnvVar(item.targetKey);
     const targetId = envVar && process.env[envVar];
     if (!targetId) return { result: "skipped", message: `move ${label} — no target calendar for key "${item.targetKey}"` };
     const newSummary = item.newSummary || stripPlanned(ev.summary);
