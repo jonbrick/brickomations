@@ -23,7 +23,8 @@
  * Read-only against Notion and the calendar. Run after `yarn pull:linear &&
  * yarn pull --auto` so the tasks are current.
  *
- * Usage: yarn reset:view [--today=YYYY-MM-DD]
+ * Usage: yarn reset:view [--today=YYYY-MM-DD] [--from=YYYY-MM-DD]
+ *   --from overrides the default 7-day window: from that day through yesterday.
  */
 
 require("dotenv").config();
@@ -80,7 +81,7 @@ const VERDICT_LABEL = { done: "✓ done", ask: "? ask", open: "✗ not done" };
 
 async function main() {
   const today = argValue("today") || todayString();
-  const window = resetWindow(today);
+  const window = resetWindow(today, argValue("from"));
 
   const life = readData("life.json");
   const plan = readData("plan.json");
