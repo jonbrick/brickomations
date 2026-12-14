@@ -85,12 +85,37 @@ module.exports = {
     assertEqual(none.length, 0, "out of range dropped");
   },
 
-  "sub-minute sessions are dropped"() {
+  "5-minute rule: sessions of 5 minutes or less are dropped"() {
     const rows = sessionsToActivities(
-      [{ start: "2026-11-14T18:00:00Z", end: "2026-11-14T18:00:30Z" }],
+      [
+        { start: "2026-11-14T18:00:00Z", end: "2026-11-14T18:00:30Z" }, // sub-minute
+        { start: "2026-11-14T19:00:10Z", end: "2026-11-14T19:05:20Z" }, // one poll, 5 min
+      ],
       "2026-11-14",
       "2026-11-14"
     );
-    assert(rows.length === 0, "dropped");
+    assertEqual(rows.length, 0, "dropped");
+  },
+
+  "5-minute rule: a 10-minute session is kept"() {
+    const rows = sessionsToActivities(
+      [{ start: "2026-11-14T18:00:00Z", end: "2026-11-14T18:10:00Z" }],
+      "2026-11-14",
+      "2026-11-14"
+    );
+    assertEqual(rows.length, 1, "kept");
+    assertEqual(rows[0].minutesPlayed, 10, "minutes");
+  },
+
+  "5-minute rule: dropped blips don't take a period number"() {
+    const rows = sessionsToActivities(
+      [
+        { start: "2026-11-14T18:00:00Z", end: "2026-11-14T18:05:00Z" }, // blip
+        { start: "2026-11-14T20:00:00Z", end: "2026-11-14T21:00:00Z" },
+      ],
+      "2026-11-14",
+      "2026-11-14"
+    );
+    assertEqual(rows[0].activityId, "World-of-Warcraft-2026-11-14-P1", "real session is P1");
   },
 };

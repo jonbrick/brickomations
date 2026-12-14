@@ -15,6 +15,13 @@ const WOW_GAME_NAME = "World of Warcraft";
 // stretching it across the gap.
 const DEFAULT_MAX_GAP_MS = 15 * 60 * 1000;
 
+// The 5-minute rule: a session of 5 minutes or less is an accidental open,
+// not play. The tracker polls every 5 minutes, so an open caught by only one
+// poll logs as ~5 minutes, and a shorter one between polls isn't seen at all.
+// Dropping ≤5 makes both cases the same: no Notion row, no calendar event.
+// The raw session stays in local/wow/sessions.jsonl.
+const MAX_ACCIDENTAL_MINUTES = 5;
+
 /**
  * Advance tracker state by one poll.
  *
@@ -120,7 +127,8 @@ function toMinute(iso) {
  *
  * A session belongs to the Eastern date it started on. Periods are numbered
  * per day in start order, so Activity IDs stay stable as the log grows
- * (append-only, chronological). Sub-minute sessions are dropped.
+ * (append-only, chronological). Sessions of MAX_ACCIDENTAL_MINUTES or less
+ * are dropped before numbering (the 5-minute rule).
  */
 function sessionsToActivities(sessions, startDay, endDay) {
   const rows = sessions
@@ -129,7 +137,7 @@ function sessionsToActivities(sessions, startDay, endDay) {
       const end = toMinute(s.end);
       return { start, end, minutes: Math.round((end - start) / 60000) };
     })
-    .filter((r) => r.minutes >= 1)
+    .filter((r) => r.minutes > MAX_ACCIDENTAL_MINUTES)
     .sort((a, b) => a.start - b.start);
 
   const perDay = {};
@@ -162,6 +170,7 @@ function sessionsToActivities(sessions, startDay, endDay) {
 module.exports = {
   WOW_GAME_NAME,
   DEFAULT_MAX_GAP_MS,
+  MAX_ACCIDENTAL_MINUTES,
   tickSession,
   easternDate,
   toEasternISO,
