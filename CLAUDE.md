@@ -6,7 +6,7 @@ Brickomations is a personal data pipeline: external APIs (GitHub, Oura, Strava, 
 
 ## Two repos
 
-Brickomations is one half of the Brickosystem; the other is the Brickocampus vault at `~/projects/brickocampus/` (Obsidian, in Obsidian's iCloud container). They're separate because brickomations has node_modules and a git history that iCloud would corrupt. `data/` is a symlink to `~/Documents/brickography/data/` (iCloud Drive, outside the vault — the local copy of Brickography) — the Mac mini writes (`yarn pull`), the work MacBook reads. Don't run `yarn pull` from the MacBook — it races iCloud sync.
+Brickomations is one half of the Brickosystem; the other is the Brickocampus vault at `~/projects/brickocampus/` (Obsidian, in Obsidian's iCloud container). They're separate because brickomations has node_modules and a git history that iCloud would corrupt. `data/` is a symlink to `~/Documents/brickography/data/` (iCloud Drive, outside the vault — the local copy of Brickography) — the Mac mini's scheduled jobs write it; `yarn pull` / `yarn push` are safe to run by hand from either machine. Warning, not a rule: from the MacBook, a write to `data/` can collide with a Mac mini scheduled pull writing the same files through iCloud (conflict copies, or one side's changes lost). Never a reason to send Jon to the mini.
 
 Reflection/planning skills (`/retro-week`, `/plan-*`, `/recap-month`) live in `~/Documents/brickosystem/.claude/skills/`, not here. Launch Claude Code from the brickosystem folder to use them.
 
