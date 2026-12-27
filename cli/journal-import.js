@@ -20,7 +20,7 @@
  * Usage: yarn journal:import [path-to-export-dir-or-json]
  *   - No arg: scan _journal-inbox/ (normal path; clears the inbox)
  *   - Explicit path: ad-hoc import only (no inbox changes)
- * Output: data/journal.json (2026 entries only)
+ * Output: data/journal.json (every dated entry, any year)
  */
 
 const fs = require("fs");
@@ -84,7 +84,9 @@ function moveToTrash(target) {
  */
 function transformRecords(rawRecords) {
   return rawRecords
-    .filter((r) => r.date.startsWith("2026"))
+    // Any year — a hardcoded "2026" prefix silently dropped 2027+ entries.
+    // Only malformed dates are skipped.
+    .filter((r) => /^\d{4}-\d{2}-\d{2}/.test(r.date || ""))
     .map((r) => {
       const sections = r.content.sections;
       const morning = sections.find((s) => s.type === "morning");
@@ -208,6 +210,8 @@ function importAndWrite(inputPaths) {
   );
 }
 
+module.exports = { transformRecords };
+
 // --- Main ---
 
 function main() {
@@ -247,4 +251,4 @@ function main() {
   console.log("\n✅ Inbox empty. data/journal.json is the record.\n");
 }
 
-main();
+if (require.main === module) main();
