@@ -11,7 +11,7 @@ const {
   getToday,
   getYesterday,
   parseWeekNumber,
-  getWeekNumber,
+  getWeekAndYear,
   getWeekStart,
   getWeekEnd,
   getMonthStart,
@@ -260,11 +260,11 @@ async function selectDateRange(options = {}) {
       endDate = getWeekEnd(today); // Saturday 23:59:59
 
       // Also return week metadata
-      const weekNumber = getWeekNumber(today, today.getFullYear());
+      const { weekNumber, year: weekYear } = getWeekAndYear(today);
       weeks = [
         {
           weekNumber,
-          year: today.getFullYear(),
+          year: weekYear,
           startDate,
           endDate,
         },
@@ -284,14 +284,11 @@ async function selectDateRange(options = {}) {
       endDate = getWeekEnd(lastWeekDate); // Saturday 23:59:59
 
       // Also return week metadata
-      const weekNumber = getWeekNumber(
-        lastWeekDate,
-        lastWeekDate.getFullYear(),
-      );
+      const { weekNumber, year: weekYear } = getWeekAndYear(lastWeekDate);
       weeks = [
         {
           weekNumber,
-          year: lastWeekDate.getFullYear(),
+          year: weekYear,
           startDate,
           endDate,
         },
@@ -1014,13 +1011,15 @@ function deriveWeeksAndMonths(fromDate, toDate) {
   const monthKeys = new Set();
   const months = [];
   for (let d = new Date(fromDate); d <= toDate; d.setDate(d.getDate() + 1)) {
-    const yr = d.getFullYear();
-    const wk = getWeekNumber(d, yr);
-    const wKey = `${yr}-W${wk}`;
+    // Each week carries its own year (Fri 2027-01-01 → Week 53 of 2026);
+    // months stay calendar months.
+    const { weekNumber: wk, year: wkYear } = getWeekAndYear(d);
+    const wKey = `${wkYear}-W${wk}`;
     if (!weekKeys.has(wKey)) {
       weekKeys.add(wKey);
-      weeks.push({ weekNumber: wk, year: yr });
+      weeks.push({ weekNumber: wk, year: wkYear });
     }
+    const yr = d.getFullYear();
     const mKey = `${yr}-${d.getMonth() + 1}`;
     if (!monthKeys.has(mKey)) {
       monthKeys.add(mKey);
@@ -1148,5 +1147,6 @@ module.exports = {
   promptMultiSelect,
   parseDateRangeFromArgv,
   defaultAutoRange,
+  deriveWeeksAndMonths,
   dateRangeFlags,
 };

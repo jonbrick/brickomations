@@ -202,7 +202,7 @@ async function summarizeWeek(recapType, weekNumber, year, options = {}) {
 
     // Find or get week summary record
     const summaryRepo = new SummaryDatabase(recapType);
-    const weekSummary = await summaryRepo.findWeekSummary(
+    const weekSummary = await summaryRepo.findWeekSummaryForWrite(
       weekNumber,
       year,
       startDate,

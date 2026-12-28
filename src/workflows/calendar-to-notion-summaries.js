@@ -309,7 +309,7 @@ async function aggregateCalendarDataForWeek(
 
     // Find or get week summary record
     const summaryRepo = new SummaryDatabase(recapType);
-    const weekSummary = await summaryRepo.findWeekSummary(
+    const weekSummary = await summaryRepo.findWeekSummaryForWrite(
       weekNumber,
       year,
       startDate,
@@ -327,7 +327,7 @@ async function aggregateCalendarDataForWeek(
     // Also write to Personal Habits DB if this is a personal summary
     if (recapType === "personal") {
       const habitsRepo = new SummaryDatabase("personalHabits");
-      const habitsWeekSummary = await habitsRepo.findWeekSummary(
+      const habitsWeekSummary = await habitsRepo.findWeekSummaryForWrite(
         weekNumber,
         year,
         startDate,

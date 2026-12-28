@@ -1,6 +1,7 @@
 // Unified summary database for both Personal and Work summaries
 
 const NotionDatabase = require("./NotionDatabase");
+const { weeksRelationIds, weekRowDateProblem } = require("../utils/tables-year");
 const config = require("../config");
 const { buildDataProperties } = require("../utils/data-properties");
 const {
@@ -122,6 +123,32 @@ class SummaryDatabase extends NotionDatabase {
     }
 
     return null;
+  }
+
+  /**
+   * Find the week's summary row for a write, and check it is the right week:
+   * the row's "⏰ <year> Weeks" link must point at a week starting on
+   * startDate. A row found by title in the wrong year's tables, or linked to a
+   * different week, throws instead of being overwritten.
+   * @returns {Promise<Object|null>} The row, or null when no row has the title
+   */
+  async findWeekSummaryForWrite(weekNumber, year, startDate, endDate = null) {
+    const page = await this.findWeekSummary(weekNumber, year, startDate, endDate);
+    if (!page) return null;
+
+    const label = `Week ${String(weekNumber).padStart(2, "0")} (${this.summaryType})`;
+    const weekIds = weeksRelationIds(page);
+    if (!weekIds || weekIds.length !== 1) {
+      throw new Error(
+        `${label} summary row should link exactly one week, found ${weekIds ? weekIds.length : "no ⏰ Weeks column"} — not writing`
+      );
+    }
+    const weekPage = await this.getPage(weekIds[0]);
+    const problem = weekRowDateProblem(weekPage, startDate);
+    if (problem) {
+      throw new Error(`${label} summary row doesn't match: ${problem} — not writing`);
+    }
+    return page;
   }
 
   /**

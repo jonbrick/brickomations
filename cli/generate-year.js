@@ -9,6 +9,7 @@ const inquirer = require("inquirer");
 const { createSpinner } = require("../src/utils/cli");
 const output = require("../src/utils/output");
 const NotionDatabase = require("../src/databases/NotionDatabase");
+const { parseWeekNumber, weeksInYear } = require("../src/utils/date");
 
 /**
  * Extract page ID from Notion URL or return ID if already extracted
@@ -879,52 +880,24 @@ function formatDateForNotion(date) {
 }
 
 /**
- * Calculate all weeks for a given year using Google Calendar week numbering
+ * Calculate all weeks for a given year using Google Calendar week numbering —
+ * the shared week rule in src/utils/date.js (a week belongs to the year its
+ * Thursday is in). 2026: Week 1 starts Sun 2025-12-28, 53 weeks. 2027: Week 1
+ * starts Sun 2027-01-03, 52 weeks.
  * @param {number} year - Year number
  * @returns {Array<Object>} Array of {title, startDate, endDate} objects
  */
 function calculateWeeksForYear(year) {
+  const y = Number(year);
   const weeks = [];
-  
-  // Get January 1st of the year
-  const jan1 = new Date(year, 0, 1); // Month 0 = January
-  const dayOfWeek = jan1.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
-  
-  // Find the Sunday of the week containing Jan 1st
-  // If Jan 1 is Sunday (dayOfWeek === 0), weekStart is Jan 1
-  // Otherwise, subtract days to get to the previous Sunday
-  const daysToSubtract = dayOfWeek; // 0 for Sunday, 1 for Monday, etc.
-  const week1Start = new Date(jan1);
-  week1Start.setDate(jan1.getDate() - daysToSubtract);
-  
-  let currentWeekStart = new Date(week1Start);
-  let weekNumber = 1;
-  const dec31 = new Date(year, 11, 31); // Month 11 = December
-  
-  // Generate weeks until we've covered Dec 31st
-  while (currentWeekStart <= dec31) {
-    const weekEnd = new Date(currentWeekStart);
-    weekEnd.setDate(currentWeekStart.getDate() + 6); // Saturday
-    
-    // Only include weeks that overlap with the year (at least one day in the year)
-    if (weekEnd >= jan1) {
-      const title = `Week ${String(weekNumber).padStart(2, "0")}`;
-      const startDateStr = formatDateForNotion(currentWeekStart);
-      const endDateStr = formatDateForNotion(weekEnd);
-      
-      weeks.push({
-        title,
-        startDate: startDateStr,
-        endDate: endDateStr
-      });
-      
-      weekNumber++;
-    }
-    
-    // Move to next week (next Sunday)
-    currentWeekStart.setDate(currentWeekStart.getDate() + 7);
+  for (let weekNumber = 1; weekNumber <= weeksInYear(y); weekNumber++) {
+    const { startDate, endDate } = parseWeekNumber(weekNumber, y);
+    weeks.push({
+      title: `Week ${String(weekNumber).padStart(2, "0")}`,
+      startDate: formatDateForNotion(startDate),
+      endDate: formatDateForNotion(endDate),
+    });
   }
-  
   return weeks;
 }
 
