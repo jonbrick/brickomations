@@ -128,9 +128,12 @@ cd ~/projects/brickomations && yarn push --auto --only=tasks
                             # life.json's 2026 Tasks only; events / trips =
                             # plan.json's Events / Trips only; dates
                             # included — what /reset-today pushes. Creates
-                            # only 2026 Tasks rows staged with _create (from
-                            # reset:apply) and writes the new id back;
-                            # other rows without an id are skipped.
+                            # rows staged with _create and no _notionId:
+                            # 2026 Tasks (from reset:apply), and Events /
+                            # Trips in plan.json (deduped on name + Date,
+                            # only into the 2026 tables — the target's
+                            # title is checked first). Writes the new id
+                            # back; other rows without an id are skipped.
                             # --dry-run previews.
                             # no prompts
 
