@@ -24,6 +24,12 @@ const { CALENDARS } = require("../src/config/unified-sources");
 const { delay } = require("../src/utils/async");
 const { createSpinner } = require("../src/utils/cli");
 const { markdownToBlocks } = require("../src/utils/notion-content");
+const {
+  CREATE_TARGETS,
+  planCreates,
+  databaseTitle,
+  assertCreateYear,
+} = require("../src/utils/push-creates");
 
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
 const DATA_DIR = path.join(__dirname, "..", "data");
@@ -173,10 +179,49 @@ function buildPropertiesFromRecord(record, { pushDates = false } = {}) {
   return properties;
 }
 
+// --- Creates ---
+
+const createTargets = new Map();
+
+/**
+ * The database a section's creates go to. Events and Trips also pass the year
+ * guard: the database title is read once and must name the 2026 table.
+ * Read-only, so it runs in --dry-run too. Cached per section, failures included.
+ */
+async function resolveCreateTarget(configKey, label) {
+  if (!createTargets.has(configKey)) {
+    createTargets.set(
+      configKey,
+      (async () => {
+        const target = CREATE_TARGETS[configKey];
+        const databaseId = target && process.env[target.envVar];
+        if (!databaseId) throw new Error(`${target ? target.envVar : configKey} is required to create ${label}`);
+        if (!target.yearGuard) return { databaseId, title: label };
+        const database = await db.client.databases.retrieve({ database_id: databaseId });
+        const title = databaseTitle(database);
+        assertCreateYear(title, label);
+        return { databaseId, title };
+      })()
+    );
+  }
+  return createTargets.get(configKey);
+}
+
+/** " (2026-12-30 → 2027-01-02, 🌱 Personal)" for the dry-run line. */
+function createDetail(record, configKey) {
+  const target = CREATE_TARGETS[configKey];
+  if (!target || !target.dateKey) return "";
+  const start = record[target.dateKey];
+  const end = record[`${target.dateKey} End`];
+  const parts = [end ? `${start} → ${end}` : start, record.Category].filter(Boolean);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
+
 /**
  * Push an array of records to Notion
- * @param {Array} records - Records with _notionId (2026 Tasks rows staged
- *   with `_create` and no id are created; other id-less records are skipped)
+ * @param {Array} records - Records with _notionId (2026 Tasks, Events and
+ *   Trips rows staged with `_create` and no id are created — see
+ *   src/utils/push-creates.js; other id-less records are skipped)
  * @param {string} label - Display label for logging
  * @param {Object} spinner - CLI spinner
  * @param {string|null} configKey - Optional config key for property type detection
@@ -189,6 +234,9 @@ async function pushRecords(records, label, spinner, configKey = null) {
     console.log(`  → ${label}: no records`);
     return results;
   }
+
+  // Sort staged creates (dedupe, required fields) before any write.
+  const createPlan = planCreates(records, configKey);
 
   for (const record of records) {
     // Delta detection: skip records that haven't changed since pull
@@ -207,29 +255,40 @@ async function pushRecords(records, label, spinner, configKey = null) {
     }
 
     if (!notionId) {
-      // Creates are opt-in: only 2026 Tasks rows staged with `_create`
-      // (reset:apply's new done tasks). Anything else without an id is skipped.
-      const creatable = configKey === "tasks" && record._create === true;
+      // Creates are opt-in: only rows staged with `_create` (see
+      // src/utils/push-creates.js). Anything else without an id is skipped.
       const name =
         (record._titleKey && record[record._titleKey]) ||
         Object.values(properties).find((v) => typeof v === "string") ||
         "(unnamed)";
-      if (dryRun) {
-        console.log(`  + Would create: ${name}${creatable ? "" : " (skipped — not staged with _create)"}`);
-        if (creatable) results.created++;
-        else results.skipped++;
-        continue;
-      }
-      if (!creatable) {
+      const refused = createPlan.skipped.find((s) => s.record === record);
+      if (refused) {
+        console.log(`  - Not creating: ${refused.name} (${refused.reason})`);
         results.skipped++;
         continue;
       }
-      const databaseId = process.env.TASKS_DATABASE_ID;
-      if (!databaseId) throw new Error("TASKS_DATABASE_ID is required to create tasks");
+      if (!createPlan.accepted.includes(record)) {
+        if (dryRun) console.log(`  + Would create: ${name} (skipped — not staged with _create)`);
+        results.skipped++;
+        continue;
+      }
+      let target;
+      try {
+        target = await resolveCreateTarget(configKey, label);
+      } catch (error) {
+        results.errors++;
+        console.log(`  ✗ Not creating ${name}: ${error.message}`);
+        continue;
+      }
+      if (dryRun) {
+        console.log(`  + Would create: ${name}${createDetail(record, configKey)} → ${target.title}`);
+        results.created++;
+        continue;
+      }
       try {
         spinner.start(`Creating ${label}...`);
         // One attempt — writes never retry (a retried create can duplicate).
-        const page = await db.createPage(databaseId, properties, [], configKey);
+        const page = await db.createPage(target.databaseId, properties, [], configKey);
         record._notionId = page.id;
         delete record._create;
         record._hash = computeHash(record);
@@ -281,11 +340,23 @@ async function pushPlanData(spinner, { only = null } = {}) {
   console.log(only ? `\nPushing ${only.join(" + ")}...` : "\nPushing plan data...");
   const want = (key) => !only || only.includes(key);
 
-  if (want("weeks")) await pushRecords(data.weeks, "Weeks", spinner, "weeks");
-  if (want("months")) await pushRecords(data.months, "Months", spinner, "months");
-  if (want("rocks")) await pushRecords(data.rocks, "Rocks", spinner, "rocks");
-  if (want("events")) await pushRecords(data.events, "Events", spinner, "events");
-  if (want("trips")) await pushRecords(data.trips, "Trips", spinner, "trips");
+  let created = 0;
+  const push = async (records, label, key) => {
+    const results = await pushRecords(records, label, spinner, key);
+    created += results.created;
+  };
+
+  if (want("weeks")) await push(data.weeks, "Weeks", "weeks");
+  if (want("months")) await push(data.months, "Months", "months");
+  if (want("rocks")) await push(data.rocks, "Rocks", "rocks");
+  if (want("events")) await push(data.events, "Events", "events");
+  if (want("trips")) await push(data.trips, "Trips", "trips");
+
+  // Created rows now carry their Notion id — write it back so a re-run
+  // updates them instead of creating them again.
+  if (created > 0 && !dryRun) {
+    writeFileSyncRetry(path.join(DATA_DIR, "plan.json"), JSON.stringify(data, null, 2));
+  }
 }
 
 async function pushCollectedData(spinner) {
@@ -503,7 +574,7 @@ async function main() {
   console.log("\n🤖 Brickomations - Push Data\n");
 
   if (dryRun) {
-    console.log("ℹ️  Dry run mode: showing what would change, no API calls\n");
+    console.log("ℹ️  Dry run mode: showing what would change, no writes (creates read the target table title)\n");
   }
 
   let sections;
