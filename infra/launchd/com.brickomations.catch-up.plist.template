@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.brickomations.catch-up</string>
+
+    <!-- At login: morning sync → daily brief → open Claude + Obsidian →     -->
+    <!-- morning text, each only if it was missed. Covers a mini that was    -->
+    <!-- powered off and logged into late (agents don't exist before login). -->
+    <!-- See scripts/catch-up.sh. Wrapped in caffeinate for its lifetime;    -->
+    <!-- bounded under an hour.                                              -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>__HOME__/projects/brickomations/scripts/run-with-wakelock.sh</string>
+        <string>__HOME__/projects/brickomations/scripts/catch-up.sh</string>
+    </array>
+
+    <!-- Login only. Also fires when install-launchd.sh (re)loads it — safe: -->
+    <!-- every step skips work that's already done today.                    -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/projects/brickomations/local/logs/launchd-stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__HOME__/projects/brickomations/local/logs/launchd-stderr.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>__HOME__/projects/brickomations</string>
+</dict>
+</plist>

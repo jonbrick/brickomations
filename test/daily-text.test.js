@@ -12,6 +12,9 @@ const {
   cleanSummary,
   shortenDates,
   hasSummary,
+  resolveDeadline,
+  parseArgs,
+  deadlineEpoch,
   NO_SUMMARY_PREFIX,
 } = require("../scripts/send-daily-text");
 
@@ -142,5 +145,28 @@ module.exports = {
     assertEqual(shortenDates("Thu 2026-09-03 and 2026-10-01.", NOW), "Thu 9/3 and 10/1.");
     assertEqual(shortenDates("since Mon 2025-12-29", NOW), "since Mon 12/29/25");
     assertEqual(shortenDates("no dates here", NOW), "no dates here");
+  },
+
+  // A late login catches the morning text up long after 06:35 (scripts/catch-up.sh);
+  // --wait-min moves the poll deadline to N minutes from now.
+  "resolveDeadline: slot's fixed HH:MM by default, now + N min with --wait-min": () => {
+    const late = new Date("2026-12-05T10:35:00-05:00");
+    assertEqual(resolveDeadline({ slot: "morning", now: late }), deadlineEpoch("06:35", late), "default");
+    assertEqual(resolveDeadline({ slot: "morning", waitMin: 30, now: late }), late.getTime() + 30 * 60 * 1000, "wait-min");
+  },
+
+  "parseArgs: --wait-min takes 1–60 whole minutes, both spellings": () => {
+    assertEqual(parseArgs(["--slot", "morning", "--wait-min", "30"]).waitMin, 30);
+    assertEqual(parseArgs(["--wait-min=5"]).waitMin, 5);
+    assertEqual(parseArgs([]).waitMin, null);
+    for (const bad of ["0", "61", "2.5", "soon"]) {
+      let threw = false;
+      try {
+        parseArgs(["--wait-min", bad]);
+      } catch {
+        threw = true;
+      }
+      assert(threw, `--wait-min ${bad} should throw`);
+    }
   },
 };
