@@ -13,6 +13,27 @@ const {
 } = require("../src/workflows/weekly-summary-to-monthly-recap");
 const output = require("../src/utils/output");
 const { formatMonthlyRecapResult } = require("../src/utils/workflow-output");
+const {
+  getTablesYear,
+  resolveMonthsForTables,
+  skippedMonthMessage,
+} = require("../src/utils/tables-year");
+
+/**
+ * The flagged months that belong to .env's tables, each with its weeks.
+ * A month from another year (the sync window reaches across New Year's) is
+ * skipped with a warning; a month from this year with no weeks still throws.
+ */
+async function monthsForTables(flagMonths, getWeeksForMonthFromNotion) {
+  const tablesYear = await getTablesYear();
+  const { months, skipped } = await resolveMonthsForTables(
+    flagMonths,
+    tablesYear,
+    async (y, m) => (await getWeeksForMonthFromNotion(y, m)).weeks
+  );
+  skipped.forEach((m) => console.log(skippedMonthMessage(m, tablesYear)));
+  return months;
+}
 
 const dryRun = process.argv.includes("--dry-run");
 const autoMode = process.argv.includes("--auto");
@@ -178,14 +199,7 @@ async function main() {
       const { getWeeksForMonthFromNotion } = require("../src/utils/date-pickers");
 
       if (cliDateRange) {
-        months = [];
-        for (const { month: m, year: y } of cliDateRange.months) {
-          const { weeks: notionWeeks } = await getWeeksForMonthFromNotion(y, m);
-          if (notionWeeks.length === 0) {
-            throw new Error(`No weeks found for ${y}-${String(m).padStart(2, "0")}`);
-          }
-          months.push({ month: m, year: y, weeks: notionWeeks });
-        }
+        months = await monthsForTables(cliDateRange.months, getWeeksForMonthFromNotion);
         const monthDesc = months.map((m) =>
           `${new Date(m.year, m.month - 1, 1).toLocaleString("default", { month: "long" })} ${m.year}`
         ).join(", ");
@@ -235,14 +249,7 @@ async function main() {
       // Mirrors auto-mode: resolve each covered month's Notion weeks.
       if (cliDateRange) {
         const { getWeeksForMonthFromNotion } = require("../src/utils/date-pickers");
-        months = [];
-        for (const { month: m, year: y } of cliDateRange.months) {
-          const { weeks: notionWeeks } = await getWeeksForMonthFromNotion(y, m);
-          if (notionWeeks.length === 0) {
-            throw new Error(`No weeks found for ${y}-${String(m).padStart(2, "0")}`);
-          }
-          months.push({ month: m, year: y, weeks: notionWeeks });
-        }
+        months = await monthsForTables(cliDateRange.months, getWeeksForMonthFromNotion);
         const monthDesc = months.map((m) =>
           `${new Date(m.year, m.month - 1, 1).toLocaleString("default", { month: "long" })} ${m.year}`
         ).join(", ");

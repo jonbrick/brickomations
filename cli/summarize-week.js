@@ -31,6 +31,11 @@ const {
 const { SUMMARY_GROUPS } = require("../src/config/unified-sources");
 const output = require("../src/utils/output");
 const {
+  getTablesYear,
+  splitWeeksByTablesYear,
+  skippedWeekMessage,
+} = require("../src/utils/tables-year");
+const {
   formatCalendarSummaryResult,
   formatTaskSummaryResult,
   formatErrors,
@@ -402,24 +407,20 @@ async function main() {
         const weekDesc = weeks.map((w) => `W${w.weekNumber}/${w.year}`).join(", ");
         console.log(`Auto mode: all sources, ${weekDesc}\n`);
       } else {
-        const { getWeekNumber } = require("../src/utils/date");
+        const { getWeekAndYear } = require("../src/utils/date");
         const today = new Date();
-        const currentYear = today.getFullYear();
-        const currentWeek = getWeekNumber(today, currentYear);
 
+        // Step back a week at a time so the previous weeks cross New Year's
+        // with their own week and year (2026 has 53 weeks, 2027 has 52).
         weeks = [];
         for (let i = 3; i >= 0; i--) {
-          let wk = currentWeek - i;
-          let yr = currentYear;
-          if (wk < 1) {
-            yr--;
-            wk += 52;
-          }
-          weeks.push({ weekNumber: wk, year: yr });
+          const d = new Date(today);
+          d.setDate(today.getDate() - 7 * i);
+          weeks.push(getWeekAndYear(d));
         }
 
-        const weekRange = weeks.map((w) => `W${w.weekNumber}`).join(", ");
-        console.log(`Auto mode: all sources, ${weekRange} (${currentYear})\n`);
+        const weekRange = weeks.map((w) => `W${w.weekNumber}/${w.year}`).join(", ");
+        console.log(`Auto mode: all sources, ${weekRange}\n`);
       }
     } else {
       // Interactive mode: select source, action, and weeks
@@ -477,6 +478,16 @@ async function main() {
     if (displayOnly && !dryRun) {
       console.log("ℹ️ Display mode: Results will not be saved to Notion\n");
     }
+
+    // Only weeks of the year .env's tables belong to. The window reaches across
+    // New Year's (Fri 2027-01-01 is Week 53 of 2026; after the switch the
+    // window still reaches back into December 2026), and rows are found by
+    // title, so another year's week would land on the wrong row.
+    const tablesYear = await getTablesYear();
+    const { keep, skipped } = splitWeeksByTablesYear(weeks, tablesYear);
+    skipped.forEach((w) => console.log(skippedWeekMessage(w, tablesYear)));
+    if (skipped.length > 0) console.log();
+    weeks = keep;
 
     // Process each week
     const weekResults = [];

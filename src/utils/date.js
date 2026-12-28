@@ -115,35 +115,76 @@ function getYesterday() {
 }
 
 /**
- * Parse week number to date range (Sunday-Saturday weeks)
- * Week 1 is the first week containing January 1st
- * Weeks start on Sunday and end on Saturday
+ * Week rule — one calendar rule for every script (Google Calendar numbering).
+ *
+ * Weeks run Sunday to Saturday. A week belongs to the year its Thursday falls
+ * in, and Week 1 is the first week whose Thursday is in January. So:
+ *   Sun 2025-12-28 – Sat 2026-01-03 = Week 1 of 2026 (Thu Jan 1)
+ *   Sun 2026-12-27 – Sat 2027-01-02 = Week 53 of 2026 (Thu Dec 31)
+ *   Sun 2027-01-03 – Sat 2027-01-09 = Week 1 of 2027 (Thu Jan 7)
+ *   Sun 2027-12-26 – Sat 2028-01-01 = Week 52 of 2027 (2027 has 52 weeks)
+ * The old rule ("the week containing January 1") gives the same answer
+ * whenever January 1 is Sunday–Thursday, so no 2026 week moved.
+ */
+
+/** Sunday 00:00 local of the week containing `date`. */
+function sundayOf(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() - d.getDay());
+  return d;
+}
+
+/** Sunday 00:00 local that starts Week 1 of `year`. */
+function week1Sunday(year) {
+  const jan1 = new Date(year, 0, 1);
+  // First Thursday of January: Jan 1 + ((4 - weekday + 7) % 7)
+  const firstThursday = new Date(year, 0, 1 + ((4 - jan1.getDay() + 7) % 7));
+  return sundayOf(firstThursday);
+}
+
+/** Whole days from a to b, safe across DST (both dates at local midnight). */
+function daysBetween(a, b) {
+  const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((utcB - utcA) / 86400000);
+}
+
+/**
+ * The week and year any date belongs to.
+ * @param {Date} date
+ * @returns {{weekNumber: number, year: number}}
+ */
+function getWeekAndYear(date = new Date()) {
+  const thursday = sundayOf(date);
+  thursday.setDate(thursday.getDate() + 4);
+  const year = thursday.getFullYear();
+  const weekNumber = Math.floor(daysBetween(week1Sunday(year), thursday) / 7) + 1;
+  return { weekNumber, year };
+}
+
+/** 52 or 53. */
+function weeksInYear(year) {
+  const lastSaturday = week1Sunday(year + 1);
+  lastSaturday.setDate(lastSaturday.getDate() - 1);
+  return getWeekAndYear(lastSaturday).weekNumber;
+}
+
+/**
+ * Parse week number to date range (Sunday-Saturday weeks, see the week rule).
  * @param {number} weekNumber - Week number (1-52/53)
- * @param {number} year - Year (defaults to current year)
+ * @param {number} year - The week's year (defaults to current year)
  * @returns {{startDate: Date, endDate: Date}} Week date range (Sunday-Saturday)
  */
 function parseWeekNumber(weekNumber, year = new Date().getFullYear()) {
-  if (weekNumber < 1 || weekNumber > 53) {
-    throw new Error("Week number must be between 1 and 53");
+  const max = weeksInYear(year);
+  if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > max) {
+    throw new Error(`Week number must be between 1 and ${max} for ${year} (got ${weekNumber})`);
   }
 
-  // Find January 1st of the year
-  const jan1 = new Date(year, 0, 1);
-
-  // Find the Sunday of the week containing January 1st
-  // This is the start of week 1
-  const dayOfWeek = jan1.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-  const daysToSunday = dayOfWeek === 0 ? 0 : -dayOfWeek; // Convert to days from Sunday
-  const week1Sunday = new Date(jan1);
-  week1Sunday.setDate(jan1.getDate() + daysToSunday);
-  week1Sunday.setHours(0, 0, 0, 0);
-
-  // Calculate the start of the requested week (Sunday)
-  const startDate = new Date(week1Sunday);
-  startDate.setDate(week1Sunday.getDate() + (weekNumber - 1) * 7);
+  const startDate = week1Sunday(year);
+  startDate.setDate(startDate.getDate() + (weekNumber - 1) * 7);
   startDate.setHours(0, 0, 0, 0);
 
-  // Calculate the end of the week (Saturday)
   const endDate = new Date(startDate);
   endDate.setDate(startDate.getDate() + 6);
   endDate.setHours(23, 59, 59, 999);
@@ -152,36 +193,14 @@ function parseWeekNumber(weekNumber, year = new Date().getFullYear()) {
 }
 
 /**
- * Get current week number (Sunday-Saturday weeks)
- * Week 1 is the first week containing January 1st of the context year
+ * Week number of a date (see the week rule). Use getWeekAndYear when the year
+ * matters too — around New Year's a date's week can belong to the other year
+ * (Fri 2027-01-01 is Week 53 of 2026).
  * @param {Date} date - Date to get week number for (defaults to today)
- * @param {number} contextYear - Year context for week numbering (defaults to date's year)
- * @returns {number} Week number (1-52/53) relative to contextYear
+ * @returns {number} Week number (1-52/53) within the week's own year
  */
-function getWeekNumber(date = new Date(), contextYear = date.getFullYear()) {
-  const jan1 = new Date(contextYear, 0, 1);
-
-  // Find the Sunday of the week containing January 1st
-  const dayOfWeek = jan1.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-  const daysToSunday = dayOfWeek === 0 ? 0 : -dayOfWeek;
-  const week1Sunday = new Date(jan1);
-  week1Sunday.setDate(jan1.getDate() + daysToSunday);
-
-  // Calculate days from week 1 Sunday to the given date
-  const daysDiff = Math.floor((date - week1Sunday) / (1000 * 60 * 60 * 24));
-  let weekNumber = Math.floor(daysDiff / 7) + 1;
-
-  // Handle edge case: if date is before week 1 Sunday, it's week 52/53 of previous year
-  if (weekNumber < 1) {
-    return getWeekNumber(new Date(contextYear - 1, 11, 31), contextYear);
-  }
-
-  // Cap at 53 (maximum weeks in a year)
-  if (weekNumber > 53) {
-    weekNumber = 53;
-  }
-
-  return weekNumber;
+function getWeekNumber(date = new Date()) {
+  return getWeekAndYear(date).weekNumber;
 }
 
 /**
@@ -646,6 +665,8 @@ module.exports = {
   getYesterday,
   parseWeekNumber,
   getWeekNumber,
+  getWeekAndYear,
+  weeksInYear,
   formatDate,
   formatDateUS,
   formatDateLong,

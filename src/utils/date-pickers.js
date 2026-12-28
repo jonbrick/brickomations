@@ -5,7 +5,7 @@
 
 const {
   getToday,
-  getWeekNumber,
+  getWeekAndYear,
   parseWeekNumber,
   formatDate,
   formatDateLong,
@@ -53,10 +53,9 @@ function getWeeksForMonthLocal(year, month) {
     weekEnd.setDate(weekEnd.getDate() + 6);
     weekEnd.setHours(23, 59, 59, 999);
 
-    // Calculate week number based on the viewed year context
-    // Use the viewed year as context for proper week numbering at year boundaries
-    const weekNumber = getWeekNumber(weekStart, year);
-    const weekYear = year;
+    // Each week carries its own year: December's last row can be Week 1 of
+    // next year, January's first row Week 52/53 of last year.
+    const { weekNumber, year: weekYear } = getWeekAndYear(weekStart);
 
     weeks.push({
       weekNumber,
@@ -136,10 +135,6 @@ function formatWeekDisplay(week) {
 function deriveWeeksFromDateRange(startDate, endDate) {
   const weeks = [];
 
-  // Use end date's year as context - for year boundary weeks,
-  // the later year's numbering system applies
-  const contextYear = endDate.getFullYear();
-
   // Find the Sunday on or before startDate
   let currentSunday = new Date(startDate);
   currentSunday.setDate(startDate.getDate() - startDate.getDay());
@@ -160,8 +155,9 @@ function deriveWeeksFromDateRange(startDate, endDate) {
     weekEnd.setDate(weekEnd.getDate() + 6);
     weekEnd.setHours(23, 59, 59, 999);
 
-    const weekNumber = getWeekNumber(weekStart, contextYear);
-    const year = contextYear;
+    // Each week carries its own year — a range across New Year's gives the
+    // right week and year for each.
+    const { weekNumber, year } = getWeekAndYear(weekStart);
 
     weeks.push({
       weekNumber,
