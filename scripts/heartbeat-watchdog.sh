@@ -23,6 +23,8 @@
 #                                 2 hr 7 AM–11 PM, evening 9 PM
 #   cowork-morning-brief        — 6 AM
 #   cowork-evening-processor    — 9:20 PM (after the 9:15 PM evening render)
+#   catch-up                    — no schedule: runs at login (scripts/catch-up.sh);
+#                                 only its failed ping is surfaced
 #   granola-sync                — every 30 min while Obsidian is open (pull-based;
 #                                 reads the plugin's own state — see check_granola_sync)
 #
@@ -490,6 +492,10 @@ check_job "cowork-evening-processor" "21:20" 1800
 # so there's no schedule to miss — just a failed ping to surface: `open -a`
 # returned non-zero, or Obsidian showed no renderer within 90 s.
 check_unscheduled_ping "app-launcher"
+
+# catch-up.sh runs once per login, so likewise only a failed ping to surface:
+# a missed morning job it re-ran (sync, brief, text) exited non-zero.
+check_unscheduled_ping "catch-up"
 
 check_granola_sync
 

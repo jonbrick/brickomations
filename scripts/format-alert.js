@@ -24,6 +24,7 @@ const JOB_NAMES = {
   "cowork-evening-processor": "Evening processor",
   "granola-sync": "Granola",
   "app-launcher": "App launcher",
+  "catch-up": "Login catch-up",
 };
 
 const STATES = { failed: "failed", "didnt-run": "didn't run", stalled: "stalled" };

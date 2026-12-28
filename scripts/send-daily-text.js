@@ -26,9 +26,12 @@
  * (the note keeps absolute dates; the phone gets the short form).
  *
  * Usage:
- *   node scripts/send-daily-text.js [--date YYYY-MM-DD] [--slot morning|evening] [--dry-run] [--no-wait]
+ *   node scripts/send-daily-text.js [--date YYYY-MM-DD] [--slot morning|evening] [--dry-run] [--no-wait] [--wait-min N]
  *
  * --dry-run and --date <not today> never wait; --no-wait skips the poll on a live send.
+ * --wait-min N polls up to N minutes from now instead of until the slot's fixed
+ * deadline — scripts/catch-up.sh sends a missed morning text after a late login,
+ * long past 06:35, while Cowork's catch-up morning brief is still writing.
  * The recipient number is read from brickomations's .env (ALERT_IMESSAGE_TARGET),
  * never hardcoded. Dry-run needs no send config at all.
  */
@@ -68,7 +71,7 @@ const LINK_LABEL = "Tap to open in Obsidian:";
 // ---- args -----------------------------------------------------------------
 
 function parseArgs(argv) {
-  const args = { date: null, slot: "morning", dryRun: false, noWait: false };
+  const args = { date: null, slot: "morning", dryRun: false, noWait: false, waitMin: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") args.dryRun = true;
@@ -77,9 +80,19 @@ function parseArgs(argv) {
     else if (a.startsWith("--date=")) args.date = a.slice("--date=".length);
     else if (a === "--slot") args.slot = argv[++i];
     else if (a.startsWith("--slot=")) args.slot = a.slice("--slot=".length);
+    else if (a === "--wait-min") args.waitMin = parseWaitMin(argv[++i]);
+    else if (a.startsWith("--wait-min=")) args.waitMin = parseWaitMin(a.slice("--wait-min=".length));
     else throw new Error(`Unknown argument: ${a}`);
   }
   return args;
+}
+
+function parseWaitMin(v) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 60) {
+    throw new Error(`--wait-min must be a whole number of minutes, 1–60 (got "${v}")`);
+  }
+  return n;
 }
 
 function todayLocalISO() {
@@ -337,12 +350,17 @@ function deadlineEpoch(hhmm, now = new Date()) {
   return d.getTime();
 }
 
+// When polling stops: N minutes from now with --wait-min, else the slot's fixed
+// HH:MM deadline today.
+function resolveDeadline({ slot, waitMin = null, now = new Date() }) {
+  if (waitMin) return now.getTime() + waitMin * 60 * 1000;
+  return deadlineEpoch(SLOTS[slot].deadline, now);
+}
+
 // Read the note. On a live send for today (`wait`), keep re-reading until the
-// summary has landed or the slot deadline passes — the note itself may not exist
+// summary has landed or the deadline passes — the note itself may not exist
 // yet in the first minutes of the morning window. Returns the note + its lines.
-function readNoteWithWait({ dateISO, slot, wait }) {
-  const cfg = SLOTS[slot];
-  const deadline = deadlineEpoch(cfg.deadline);
+function readNoteWithWait({ dateISO, slot, wait, deadline }) {
   let attempts = 0;
   for (;;) {
     attempts++;
@@ -409,7 +427,12 @@ function main() {
 
   // Only a live send for today waits on the Cowork task; historical / dry runs read once.
   const wait = !args.dryRun && !args.noWait && dateISO === todayLocalISO();
-  const { abs, relNoExt, lines, attempts } = readNoteWithWait({ dateISO, slot: args.slot, wait });
+  const { abs, relNoExt, lines, attempts } = readNoteWithWait({
+    dateISO,
+    slot: args.slot,
+    wait,
+    deadline: resolveDeadline({ slot: args.slot, waitMin: args.waitMin }),
+  });
   const { message, reason, usedFallback } = buildMessage({ lines, slot: args.slot, relNoExt });
   const mode = usedFallback ? `fallback (### ${cfg.fallback})` : `summary (### ${cfg.summary})`;
 
@@ -452,4 +475,6 @@ module.exports = {
   buildHeader,
   buildMessage,
   deadlineEpoch,
+  resolveDeadline,
+  parseArgs,
 };
