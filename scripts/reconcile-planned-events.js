@@ -86,10 +86,14 @@ function printDisclaimer() {
 }
 
 function loadWeekRange(week) {
-  const plan = require(path.join(__dirname, "..", "data", "plan.json"));
+  // The week's year: --year=YYYY, else the year of today's week (data/<year>/).
+  const yearData = require("../src/utils/year-data");
+  const year = yearData.yearArg(process.argv);
+  yearData.assertWeekInYear(week, year);
+  const plan = yearData.load("plan.json", { year });
   const title = `Week ${String(week).padStart(2, "0")}`;
   const rec = (plan.weeks || []).find((w) => w.Week === title);
-  if (!rec) throw new Error(`week not found in plan.json: "${title}"`);
+  if (!rec) throw new Error(`week not found in data/${year}/plan.json: "${title}"`);
   const start = rec["Date Range (SET)"];
   const end = rec["Date Range (SET) End"];
   if (!start || !end) throw new Error(`week "${title}" missing Date Range (SET) / End`);

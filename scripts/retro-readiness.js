@@ -30,12 +30,15 @@
 // an info line, never as a gap — whether a week should carry readings is the
 // plan's call, and flagging them every week would just be noise.
 //
-// Usage: node scripts/retro-readiness.js <wkStart> [wkEnd]
+// Usage: node scripts/retro-readiness.js <wkStart> [wkEnd] [--year=YYYY]
+//        (the year defaults to the year of today's week; data/<year>/)
 //        node scripts/retro-readiness.js 12        // single week
 //        node scripts/retro-readiness.js 12 20     // inclusive range
 
-const start = parseInt(process.argv[2], 10);
-const end = parseInt(process.argv[3], 10) || start;
+const yearData = require("../src/utils/year-data");
+const ARGS = yearData.withoutYearFlag(process.argv);
+const start = parseInt(ARGS[2], 10);
+const end = parseInt(ARGS[3], 10) || start;
 
 if (!start || start < 1 || start > 53 || end < start || end > 53) {
   console.error("Usage: node scripts/retro-readiness.js <wkStart> [wkEnd]");
@@ -43,16 +46,24 @@ if (!start || start < 1 || start > 53 || end < start || end > 53) {
   process.exit(1);
 }
 
-const summaries = require("../data/summaries.json");
-const journal = require("../data/journal.json");
-const plan = require("../data/plan.json");
-const collected = require("../data/collected.json");
-const calendar = require("../data/calendar.json");
+const YEAR = yearData.yearArg(process.argv);
+try {
+  for (let w = start; w <= end; w++) yearData.assertWeekInYear(w, YEAR);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const summaries = yearData.load("summaries.json", { year: YEAR });
+const plan = yearData.load("plan.json", { year: YEAR });
+const path = require("path");
+const journal = require(path.join(yearData.dataDir(), "journal.json"));
+const collected = require(path.join(yearData.dataDir(), "collected.json"));
+const calendar = require(path.join(yearData.dataDir(), "calendar.json"));
 const { healthGaps } = require("../src/utils/health-gaps");
 
-const { col, currentYear } = require("../src/config/tables");
-// Column names carry the year plan.json was pulled for.
-const WEEKS_RELATION = col("⏰ Weeks", plan._meta?.year || currentYear());
+const { col } = require("../src/config/tables");
+// Column names carry the file's year.
+const WEEKS_RELATION = col("⏰ Weeks", YEAR);
 const weeks = plan.weeks || [];
 const journalEntries = journal.entries || [];
 

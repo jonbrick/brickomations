@@ -9,7 +9,14 @@
  *                           # plan, collected, summaries, calendar, nyc, retro,
  *                           # life, tasks (life.json's 2026 Tasks only),
  *                           # events / trips (plan.json's Events / Trips only)
- * Input: data/*.json
+ *        yarn push --year=2026   # push 2026's year files (default: the year of
+ *                           # today's week). Plan, life, retro and summaries
+ *                           # come from data/<year>/; collected, calendar and
+ *                           # nyc are shared.
+ * Input: data/<year>/*.json, data/*.json
+ *
+ * New rows (staged `_create`) belong to the year of their date's week. A row
+ * in another year's folder stops the push before anything is written.
  */
 
 require("dotenv").config();
@@ -31,10 +38,12 @@ const {
   databaseTitle,
   assertCreateYear,
   createYear,
+  isStagedCreate,
 } = require("../src/utils/push-creates");
+const yearData = require("../src/utils/year-data");
 
-const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
-const DATA_DIR = path.join(__dirname, "..", "data");
+const { readFileSyncRetry } = require("../src/utils/fs-retry");
+const DATA_DIR = yearData.dataDir();
 const db = new NotionDatabase();
 
 const NYC_CONFIG_KEYS = {
@@ -61,6 +70,8 @@ const LIFE_CONFIG_KEYS = {
 };
 
 const dryRun = process.argv.includes("--dry-run");
+// The year whose files are pushed (plan, life, retro, summaries).
+const YEAR = yearData.yearArg(process.argv);
 const autoMode = process.argv.includes("--auto");
 const onlyArg = process.argv.find((a) => a.startsWith("--only="));
 const ONLY_SECTIONS = ["plan", "collected", "summaries", "calendar", "nyc", "retro", "life", "tasks", "events", "trips"];
@@ -95,6 +106,9 @@ function isChanged(record) {
  * Read a JSON data file
  */
 function readDataFile(filename) {
+  // Year files come from data/<YEAR>/ — a missing one stops the push; it
+  // never reads another year instead.
+  if (yearData.YEAR_FILES.includes(filename)) return yearData.load(filename, { year: YEAR });
   const filepath = path.join(DATA_DIR, filename);
   if (!fs.existsSync(filepath)) {
     console.log(`  ✗ ${filename} not found (run yarn pull first)`);
@@ -361,7 +375,7 @@ async function pushPlanData(spinner, { only = null } = {}) {
   // Created rows now carry their Notion id — write it back so a re-run
   // updates them instead of creating them again.
   if (created > 0 && !dryRun) {
-    writeFileSyncRetry(path.join(DATA_DIR, "plan.json"), JSON.stringify(data, null, 2));
+    yearData.save("plan.json", data, { year: YEAR });
   }
 }
 
@@ -535,7 +549,7 @@ async function pushLifeData(spinner, { tasksOnly = false } = {}) {
   // Created rows now carry their Notion id — write it back so a re-run
   // updates them instead of creating them again.
   if (created > 0 && !dryRun) {
-    writeFileSyncRetry(path.join(DATA_DIR, "life.json"), JSON.stringify(data, null, 2));
+    yearData.save("life.json", data, { year: YEAR });
   }
 
   // Push task content changes
@@ -574,10 +588,36 @@ async function pushLifeData(spinner, { tasksOnly = false } = {}) {
   }
 }
 
+/**
+ * Staged creates in the year files these sections push, checked against
+ * the folder year. Returns the problems (empty = fine).
+ */
+function createFolderProblems(sections) {
+  const creates = [];
+  const add = (records, configKey, section) => {
+    for (const record of records || []) {
+      if (!isStagedCreate(record)) continue;
+      const target = CREATE_TARGETS[configKey] || {};
+      creates.push({ record, configKey, section, dateKey: target.yearDateKey || target.dateKey });
+    }
+  };
+  const planSections = sections.includes("plan") ? ["events", "trips"] : sections.filter((s) => s === "events" || s === "trips");
+  if (planSections.length > 0 && yearData.exists("plan.json", YEAR)) {
+    const plan = yearData.load("plan.json", { year: YEAR });
+    for (const key of planSections) add(plan[key], key, `plan.json ${key}`);
+  }
+  if ((sections.includes("life") || sections.includes("tasks")) && yearData.exists("life.json", YEAR)) {
+    const life = yearData.load("life.json", { year: YEAR });
+    add(life.tasks, "tasks", "life.json tasks");
+  }
+  return yearData.createYearProblems(creates, YEAR, createYear);
+}
+
 // --- Main ---
 
 async function main() {
   console.log("\n🤖 Brickomations - Push Data\n");
+  console.log(`Year files: data/${YEAR}/\n`);
 
   if (dryRun) {
     console.log("ℹ️  Dry run mode: showing what would change, no writes (creates read the target table title)\n");
@@ -638,6 +678,15 @@ async function main() {
         return;
       }
     }
+  }
+
+  // New-rows rule: every staged create must sit in its own year's folder.
+  // Checked for every section before anything is written.
+  const problems = createFolderProblems(sections);
+  if (problems.length > 0) {
+    console.error(`\n❌ New rows in the wrong year's folder (data/${YEAR}/). Nothing pushed:`);
+    for (const p of problems) console.error(`  - ${p}`);
+    process.exit(1);
   }
 
   const spinner = createSpinner("Pushing...");
