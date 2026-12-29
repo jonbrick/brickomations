@@ -21,7 +21,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_PERSONAL_PRS_DATABASE_ID,
 
   properties: {
     repository: { name: "Repository", type: "title", enabled: true },

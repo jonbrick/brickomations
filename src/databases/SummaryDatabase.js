@@ -9,6 +9,7 @@ const {
   MONTHLY_RECAP_TASK_PROPERTIES,
 } = require("../config/unified-sources");
 const { delay } = require("../utils/async");
+const tables = require("../config/tables");
 
 // Formula → free-text snapshot map (Personal monthly recap).
 // Convention: aggregate formula columns end in " Roll Up"; the paired free-text
@@ -38,15 +39,32 @@ const WORK_FORMULA_TO_VALUES = {
 };
 
 /**
+ * The formula → text map for a year. Rocks Roll Up columns exist only in a
+ * year that lists a Big Rocks table (2026); 2027 has none, so they're left
+ * out instead of written blank. Pure.
+ */
+function formulaMapForYear(map, year) {
+  const hasRocks = !!tables.tableId("rocks", year);
+  if (hasRocks) return map;
+  return Object.fromEntries(Object.entries(map).filter(([formula]) => !/Rocks Roll Up$/.test(formula)));
+}
+
+/**
  * Generic summary database for both Personal and Work summaries
  * Handles both weekly summaries and monthly summaries
  * Follows the same pattern as IntegrationDatabase
  *
  * @param {string} summaryType - "personal", "work", or "personalHabits"
+ * @param {number} year - The year of the week or month being handled; picks
+ *   that year's tables. Required — a summary never guesses its year.
  */
 class SummaryDatabase extends NotionDatabase {
-  constructor(summaryType) {
+  constructor(summaryType, year) {
     super();
+    if (!Number.isInteger(Number(year)) || !year) {
+      throw new Error(`SummaryDatabase("${summaryType}") needs the year of the week or month it handles`);
+    }
+    this.year = Number(year);
 
     // Validate summaryType
     if (!["personal", "work", "personalHabits"].includes(summaryType)) {
@@ -62,7 +80,7 @@ class SummaryDatabase extends NotionDatabase {
       summaryType.endsWith("Habits") || summaryType.endsWith("Summary")
         ? summaryType
         : `${summaryType}Summary`;
-    this.databaseId = config.notion.databases[configKey];
+    this.databaseId = tables.tableId(configKey, this.year);
     this.props = config.notion.properties[configKey];
 
     // For monthly summaries (separate database) - skip for personalHabits
@@ -70,8 +88,7 @@ class SummaryDatabase extends NotionDatabase {
       this.monthlyDatabaseId = null;
       this.monthlyProps = null;
     } else {
-      this.monthlyDatabaseId =
-        config.notion.databases[`${summaryType}MonthlyRecap`];
+      this.monthlyDatabaseId = tables.tableId(`${summaryType}MonthlyRecap`, this.year);
       this.monthlyProps =
         config.notion.properties[`${summaryType}MonthlyRecap`];
     }
@@ -160,7 +177,13 @@ class SummaryDatabase extends NotionDatabase {
     const summaries = [];
 
     for (const week of weeks) {
-      const summary = await this.findWeekSummary(week.weekNumber, week.year);
+      // A week is looked up in its own year's table (a month's weeks can
+      // belong to another year, like Week 53 of 2026).
+      const repo =
+        week.year && Number(week.year) !== this.year
+          ? new SummaryDatabase(this.summaryType, week.year)
+          : this;
+      const summary = await repo.findWeekSummary(week.weekNumber, week.year);
       if (summary) {
         summaries.push(summary);
       }
@@ -320,10 +343,10 @@ class SummaryDatabase extends NotionDatabase {
     if (this.summaryType !== "personal" && this.summaryType !== "work") {
       return;
     }
-    const map =
-      this.summaryType === "personal"
-        ? PERSONAL_FORMULA_TO_VALUES
-        : WORK_FORMULA_TO_VALUES;
+    const map = formulaMapForYear(
+      this.summaryType === "personal" ? PERSONAL_FORMULA_TO_VALUES : WORK_FORMULA_TO_VALUES,
+      this.year
+    );
     const page = await this.getPage(pageId);
     await delay(config.sources.rateLimits.notion.backoffMs);
 
@@ -340,3 +363,6 @@ class SummaryDatabase extends NotionDatabase {
 }
 
 module.exports = SummaryDatabase;
+module.exports.formulaMapForYear = formulaMapForYear;
+module.exports.PERSONAL_FORMULA_TO_VALUES = PERSONAL_FORMULA_TO_VALUES;
+module.exports.WORK_FORMULA_TO_VALUES = WORK_FORMULA_TO_VALUES;

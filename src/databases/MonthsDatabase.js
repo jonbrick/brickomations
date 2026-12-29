@@ -5,6 +5,7 @@
 
 const NotionDatabase = require("./NotionDatabase");
 const config = require("../config");
+const tables = require("../config/tables");
 
 class MonthsDatabase extends NotionDatabase {
   constructor() {
@@ -13,9 +14,7 @@ class MonthsDatabase extends NotionDatabase {
     this.yearsProps = config.notion.properties.years;
     this.monthsProps = config.notion.properties.months;
     this.summaryProps = config.notion.properties.personalSummary;
-    
-    this.databaseId = config.notion.databases.months;
-    this.yearsDatabaseId = config.notion.databases.years;
+    // Tables are picked per call from the month's year (src/config/tables.js).
   }
 
   /**
@@ -24,9 +23,7 @@ class MonthsDatabase extends NotionDatabase {
    * @returns {Promise<string|null>} Year page ID or null if not found
    */
   async getYearPageId(year) {
-    if (!this.yearsDatabaseId) {
-      throw new Error("NOTION_YEARS_DATABASE_ID is not configured");
-    }
+    const yearsDatabaseId = tables.tableId("years", year);
 
     try {
       const filter = {
@@ -36,7 +33,7 @@ class MonthsDatabase extends NotionDatabase {
         },
       };
 
-      const results = await this.queryDatabase(this.yearsDatabaseId, filter);
+      const results = await this.queryDatabase(yearsDatabaseId, filter);
 
       if (results.length === 0) {
         if (process.env.DEBUG) {
@@ -58,9 +55,6 @@ class MonthsDatabase extends NotionDatabase {
    * @returns {Promise<Object|null>} Notion page or null
    */
   async findMonthPage(month, year) {
-    if (!this.databaseId) {
-      throw new Error("MONTHS_DATABASE_ID is not configured");
-    }
 
     const monthNames = [
       "Jan",
@@ -97,13 +91,13 @@ class MonthsDatabase extends NotionDatabase {
             title: { equals: title },
           },
           {
-            property: config.notion.getPropertyName(this.monthsProps.year),
+            property: tables.columnFor(this.monthsProps.year, year),
             relation: { contains: yearPageId },
           },
         ],
       };
 
-      const results = await this.queryDatabase(this.databaseId, filter);
+      const results = await this.queryDatabase(tables.tableId("months", year), filter);
       return results.length > 0 ? results[0] : null;
     } catch (error) {
       throw new Error(`Failed to find month page: ${error.message}`);
@@ -143,9 +137,6 @@ class MonthsDatabase extends NotionDatabase {
    * @returns {Promise<Array>} Array of {weekNumber, year} objects, sorted by week number
    */
   async getWeeksForMonth(month, year) {
-    if (!this.databaseId) {
-      throw new Error("MONTHS_DATABASE_ID is not configured");
-    }
 
     // Find the month page
     const monthPage = await this.findMonthPage(month, year);
@@ -154,7 +145,7 @@ class MonthsDatabase extends NotionDatabase {
     }
 
     // Get "Weeks" relation property from config
-    const relationPropName = config.notion.getPropertyName(this.monthsProps.weeks);
+    const relationPropName = tables.columnFor(this.monthsProps.weeks, year);
     const relationProperty = monthPage.properties[relationPropName];
 
     if (!relationProperty || relationProperty.type !== "relation") {

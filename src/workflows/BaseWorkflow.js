@@ -60,7 +60,8 @@ class BaseWorkflow {
    * @param {Object} repository - Database instance (Notion database)
    * @param {Function} findExistingFn - Function to find existing record
    * @param {Function} transformFn - Function to transform item to Notion properties
-   * @param {string} databaseId - Notion database ID
+   * @param {string|Function} databaseId - Notion database ID, or
+   *   (properties, item) => ID when the table depends on the row (its year)
    * @param {Function} formatResultFn - Function to format result object
    * @param {Object} options - Options. `options.updateExisting` opts an
    *   integration into upsert: (item, existing, repository) => truthy when it
@@ -98,7 +99,9 @@ class BaseWorkflow {
 
       // Transform and create
       const properties = transformFn(item);
-      const page = await repository.createPage(databaseId, properties);
+      const targetId =
+        typeof databaseId === "function" ? databaseId(properties, item) : databaseId;
+      const page = await repository.createPage(targetId, properties);
 
       return formatResultFn(item, { skipped: false, created: true, pageId: page.id });
     };

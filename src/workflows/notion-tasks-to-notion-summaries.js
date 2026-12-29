@@ -74,9 +74,8 @@ async function summarizeWeek(recapType, weekNumber, year, options = {}) {
     // Fetch tasks if task source key is selected
     let tasks = [];
     if (sourcesToFetch.includes(taskSourceKey)) {
-      if (!process.env.TASKS_DATABASE_ID) {
-        throw new Error("TASKS_DATABASE_ID is not configured.");
-      }
+      // Done tasks are read from every year's Tasks table: a carried-over
+      // ticket finished in January can keep a December due date.
       tasks = await fetchCompletedTasks(startDate, endDate);
       await delay(config.sources.rateLimits.notion.backoffMs);
     }
@@ -84,16 +83,18 @@ async function summarizeWeek(recapType, weekNumber, year, options = {}) {
     // Fetch relationships context for personal recap (needed for task categorization)
     let relationshipsContext = null;
     if (recapType === "personal") {
+      // The week's own year picks the Relationships table. A year that
+      // doesn't list one stops the run (no quiet skip).
+      const relationshipsDbId = require("../config/tables").tableId("relationships", year);
       try {
         const NotionDatabase = require("../databases/NotionDatabase");
-        const relationshipsDbId = config.notion.databases.relationships;
 
-        if (relationshipsDbId) {
+        {
           const relationshipsDb = new NotionDatabase();
           const relationshipsProps = config.notion.properties.relationships;
 
           // Find current week's Personal Summary page
-          const summaryRepo = new SummaryDatabase(recapType);
+          const summaryRepo = new SummaryDatabase(recapType, year);
           const weekSummary = await summaryRepo.findWeekSummary(
             weekNumber,
             year,
@@ -201,7 +202,7 @@ async function summarizeWeek(recapType, weekNumber, year, options = {}) {
     }
 
     // Find or get week summary record
-    const summaryRepo = new SummaryDatabase(recapType);
+    const summaryRepo = new SummaryDatabase(recapType, year);
     const weekSummary = await summaryRepo.findWeekSummaryForWrite(
       weekNumber,
       year,

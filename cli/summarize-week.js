@@ -31,11 +31,6 @@ const {
 const { SUMMARY_GROUPS } = require("../src/config/unified-sources");
 const output = require("../src/utils/output");
 const {
-  getTablesYear,
-  splitWeeksByTablesYear,
-  skippedWeekMessage,
-} = require("../src/utils/tables-year");
-const {
   formatCalendarSummaryResult,
   formatTaskSummaryResult,
   formatErrors,
@@ -479,15 +474,16 @@ async function main() {
       console.log("ℹ️ Display mode: Results will not be saved to Notion\n");
     }
 
-    // Only weeks of the year .env's tables belong to. The window reaches across
-    // New Year's (Fri 2027-01-01 is Week 53 of 2026; after the switch the
-    // window still reaches back into December 2026), and rows are found by
-    // title, so another year's week would land on the wrong row.
-    const tablesYear = await getTablesYear();
-    const { keep, skipped } = splitWeeksByTablesYear(weeks, tablesYear);
-    skipped.forEach((w) => console.log(skippedWeekMessage(w, tablesYear)));
-    if (skipped.length > 0) console.log();
-    weeks = keep;
+    // Each week writes to its own year's tables (Week 53 of 2026 to 2026,
+    // Week 1 of 2027 to 2027). A week whose year isn't in the Notion tables
+    // file stops the run before anything is written.
+    const listedYears = require("../src/config/tables").listedYears();
+    const unlisted = [...new Set(weeks.map((w) => w.year))].filter((y) => !listedYears.includes(y));
+    if (unlisted.length > 0) {
+      throw new Error(
+        `Week(s) from ${unlisted.join(", ")} asked for, but the Notion tables file lists only ${listedYears.join(", ")}. Nothing written.`
+      );
+    }
 
     // Process each week
     const weekResults = [];

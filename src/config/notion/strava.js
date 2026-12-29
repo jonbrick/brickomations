@@ -21,7 +21,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_WORKOUTS_DATABASE_ID,
   
   properties: {
     activityId: { name: "Activity ID", type: "number", enabled: true },

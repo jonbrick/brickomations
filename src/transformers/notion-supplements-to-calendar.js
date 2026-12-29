@@ -1,9 +1,25 @@
 // Transforms Supplements Notion records to Calendar events
 
 const config = require("../config");
-const { SUPPLEMENT_ROUTINE } = require("../config/notion/supplements");
+const {
+  SUPPLEMENT_ROUTINE,
+  supplementFormatForYear,
+} = require("../config/notion/supplements");
+const tables = require("../config/tables");
 const { resolveCalendarId } = require("../utils/calendar-mapper");
 const { classifyDayStatus } = require("../utils/day-status");
+
+/**
+ * Parse an "AM Supplement List" formula string ("Creatine, Omega-3") into
+ * names. Empty links → empty string → [].
+ */
+function parseSupplementList(value) {
+  if (!value || typeof value !== "string") return [];
+  return value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 /**
  * Build a "AM: ✅ B-Complex, ❌ Creatine" line for a taken batch.
@@ -27,8 +43,13 @@ function buildBatchLine(label, items, skipped) {
  * Conflict and unrecognised strings skip with a reason that names them; a
  * missing Status throws.
  *
- * Inside a taken batch, the AM Skipped / PM Skipped multi-selects name the
- * individual items missed (matched against SUPPLEMENT_ROUTINE).
+ * The row's table picks the format (src/config/notion/supplements.js):
+ * - "list" (2027 on): like Medications — each batch line lists the day's
+ *   linked supplements ("AM Supplement List" / "PM Supplement List"). A
+ *   skipped item was removed from the links, so the title has no skip part.
+ * - "routine" (2026): inside a taken batch, the AM Skipped / PM Skipped
+ *   multi-selects name the individual items missed (matched against
+ *   SUPPLEMENT_ROUTINE).
  *
  * @param {Object} record - Notion page object
  * @param {Object} repo - IntegrationDatabase instance
@@ -45,7 +66,7 @@ function transformSupplementToCalendarEvent(record, repo) {
   const status = classifyDayStatus(get(props.status));
   if (status.kind === "missing") {
     throw new Error(
-      `Supplements record for ${date} has no Status value — the Status formula on the 🍬 2026 Supplements DB is the sync contract`
+      `Supplements record for ${date} has no Status value — the Status formula on the Supplements table is the sync contract`
     );
   }
   if (status.kind === "conflict") {
@@ -65,15 +86,41 @@ function transformSupplementToCalendarEvent(record, repo) {
     return { skipped: true, reason: `Status ${status.raw}` };
   }
 
-  const amSkipped = get(props.amSkipped) || [];
-  const pmSkipped = get(props.pmSkipped) || [];
-
   const calendarId = resolveCalendarId("supplements", record, repo);
   if (!calendarId) {
     throw new Error(
       "Supplements calendar ID not configured. Set SUPPLEMENTS_CALENDAR_ID in .env file."
     );
   }
+
+  const dateStr = typeof date === "string" ? date.split("T")[0] : date;
+  const format = supplementFormatForYear(tables.tableYearOfPage(record));
+
+  if (format === "list") {
+    const tags = [];
+    if (status.am) tags.push("AM");
+    if (status.pm) tags.push("PM");
+    // Prefix must match ADDITIONAL_EMOJI_PREFIXES in config/calendar/summary-emoji-prefixes.js so yarn summarize can strip it.
+    const summary = `🍬 Supplements (${tags.join(" + ")})`;
+    const batchLine = (label, taken, list) => {
+      if (!taken) return `${label}: ❌ skipped`;
+      const items = parseSupplementList(list);
+      return items.length ? `${label}: ${items.map((i) => `✅ ${i}`).join(", ")}` : null;
+    };
+    const description = [
+      batchLine("AM", status.am, get(props.amSupplementList)),
+      batchLine("PM", status.pm, get(props.pmSupplementList)),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return {
+      calendarId,
+      event: { summary, description, start: { date: dateStr }, end: { date: dateStr } },
+    };
+  }
+
+  const amSkipped = get(props.amSkipped) || [];
+  const pmSkipped = get(props.pmSkipped) || [];
 
   // Title reflects which batches were taken (AM / PM / AM + PM) plus, when a
   // taken batch wasn't fully compliant, the items skipped within it:
@@ -115,8 +162,6 @@ function transformSupplementToCalendarEvent(record, repo) {
   ];
   const description = lines.join("\n");
 
-  const dateStr = typeof date === "string" ? date.split("T")[0] : date;
-
   return {
     calendarId,
     event: {
@@ -130,4 +175,5 @@ function transformSupplementToCalendarEvent(record, repo) {
 
 module.exports = {
   transformSupplementToCalendarEvent,
+  parseSupplementList,
 };

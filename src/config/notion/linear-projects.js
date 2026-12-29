@@ -31,7 +31,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_PERSONAL_PROJECTS_DATABASE_ID,
 
   properties: {
     project: { name: "Project", type: "title", enabled: true },

@@ -3,7 +3,6 @@
 
 const IntegrationDatabase = require("../../databases/IntegrationDatabase");
 const BaseWorkflow = require("../BaseWorkflow");
-const config = require("../../config");
 const { idToFunctionName } = require("../../utils/helpers");
 
 /**
@@ -26,11 +25,9 @@ async function syncIntegrationToNotion(
   // Create repository instance
   const repo = new IntegrationDatabase(integrationId);
 
-  // Get database ID from config
-  const databaseId = config.notion.databases[integrationId];
-  if (!databaseId) {
-    throw new Error(`Database ID not found for integration: ${integrationId}`);
-  }
+  // Each new row goes to the table of its own date's year; lookups for an
+  // existing row search every year (IntegrationDatabase).
+  const databaseId = (properties) => repo.databaseIdForProperties(properties);
 
   // Dynamically require transformer module
   const transformerPath = `../../transformers/${integrationId}-to-notion-${integrationId}`;

@@ -9,6 +9,11 @@
 const fs = require("fs");
 const path = require("path");
 
+// Tests never read the real Notion tables file: they use fake IDs for 2026
+// and 2027 (2027 has no Big Rocks, like the real one).
+process.env.NOTION_TABLES_FILE =
+  process.env.NOTION_TABLES_FILE_FOR_TESTS || path.join(__dirname, "fixtures", "notion-tables.json");
+
 const filter = process.argv[2] || "";
 const testDir = __dirname;
 

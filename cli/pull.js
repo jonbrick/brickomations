@@ -21,6 +21,7 @@ const { INTEGRATIONS, CALENDARS } = require("../src/config/unified-sources");
 const { delay } = require("../src/utils/async");
 const { createSpinner } = require("../src/utils/cli");
 const { blocksToMarkdown } = require("../src/utils/notion-content");
+const tables = require("../src/config/tables");
 
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
 const DATA_DIR = path.join(__dirname, "..", "data");
@@ -37,32 +38,39 @@ if (unknownArgs.length > 0) {
 }
 const autoMode = process.argv.includes("--auto");
 
+// Tables come from the tables file (src/config/tables.js). The NYC tables
+// are shared across years; everything else is read from the CURRENT year's
+// table (the year of today's week), so on Sun 2027-01-03 the data files
+// switch to 2027. The collected (integration) data reads every year.
 const NYC_DATABASES = {
-  museums: { envVar: "NYC_MUSEUMS_DATABASE_ID", label: "Museums" },
-  restaurants: { envVar: "NYC_RESTAURANTS_DATABASE_ID", label: "Restaurants" },
-  tattoos: { envVar: "NYC_TATTOOS_DATABASE_ID", label: "Tattoos" },
-  venues: { envVar: "NYC_VENUES_DATABASE_ID", label: "Venues" },
+  museums: { sharedKey: "nycMuseums", label: "Museums" },
+  restaurants: { sharedKey: "nycRestaurants", label: "Restaurants" },
+  tattoos: { sharedKey: "nycTattoos", label: "Tattoos" },
+  venues: { sharedKey: "nycVenues", label: "Venues" },
 };
 
 const RETRO_DATABASES = {
-  personalWeekly: { envVar: "PERSONAL_WEEK_RETRO_DATABASE_ID", label: "Personal Week Retros" },
-  workWeekly: { envVar: "WORK_WEEK_RETRO_DATABASE_ID", label: "Work Week Retros" },
+  personalWeekly: { tableKey: "personalRetro", label: "Personal Week Retros" },
+  workWeekly: { tableKey: "workRetro", label: "Work Week Retros" },
 };
 
 const LIFE_DATABASES = {
-  goals: { envVar: "NOTION_GOALS_DATABASE_ID", label: "Goals" },
-  highLevelGoals: { envVar: "NOTION_HIGH_LEVEL_GOALS_DATABASE_ID", label: "High Level Goals" },
-  goalThemes: { envVar: "NOTION_GOAL_THEMES_DATABASE_ID", label: "Goal Themes" },
-  relationships: { envVar: "NOTION_RELATIONSHIPS_DATABASE_ID", label: "Relationships" },
-  tasks: { envVar: "TASKS_DATABASE_ID", label: "Tasks" },
-  habits: { envVar: "HABITS_WEEK_SUMMARY_DATABASE_ID", label: "Habits" },
-  habitsPlan: { envVar: "PERSONAL_WEEKS_PLAN_DATABASE_ID", label: "Personal Weeks Plan" },
-  workWeeksPlan: { envVar: "WORK_WEEKS_PLAN_DATABASE_ID", label: "Work Weeks Plan" },
-  personalMonthlyPlans: { envVar: "PERSONAL_MONTHLY_PLAN_DATABASE_ID", label: "Personal Monthly Plans" },
-  workMonthlyPlans: { envVar: "WORK_MONTHLY_PLAN_DATABASE_ID", label: "Work Monthly Plans" },
-  personalProjects: { envVar: "NOTION_PERSONAL_PROJECTS_DATABASE_ID", label: "Personal Projects" },
-  projectUpdates: { envVar: "NOTION_PROJECT_UPDATES_DATABASE_ID", label: "Project Updates" },
+  goals: { tableKey: "goals", label: "Goals" },
+  highLevelGoals: { tableKey: "highLevelGoals", label: "High Level Goals" },
+  goalThemes: { tableKey: "goalThemes", label: "Goal Themes" },
+  relationships: { tableKey: "relationships", label: "Relationships" },
+  tasks: { tableKey: "tasks", label: "Tasks" },
+  habits: { tableKey: "personalHabits", label: "Habits" },
+  habitsPlan: { tableKey: "personalWeeksPlan", label: "Personal Weeks Plan" },
+  workWeeksPlan: { tableKey: "workWeeksPlan", label: "Work Weeks Plan" },
+  personalMonthlyPlans: { tableKey: "personalMonthlyPlan", label: "Personal Monthly Plans" },
+  workMonthlyPlans: { tableKey: "workMonthlyPlan", label: "Work Monthly Plans" },
+  personalProjects: { tableKey: "projects", label: "Personal Projects" },
+  projectUpdates: { tableKey: "projectUpdates", label: "Project Updates" },
 };
+
+/** The current year's table for a key (throws when not listed; rocks → null). */
+const currentTable = (key) => tables.tableId(key, tables.currentYear());
 
 // Ensure directories exist
 function ensureDir(dir) {
@@ -147,7 +155,7 @@ function extractAllProperties(page) {
 async function pullPlanData(spinner) {
   const now = new Date().toISOString();
   const plan = {
-    _meta: { pulledAt: now, year: new Date().getFullYear() },
+    _meta: { pulledAt: now, year: tables.currentYear() },
     weeks: [],
     months: [],
     rocks: [],
@@ -156,8 +164,8 @@ async function pullPlanData(spinner) {
   };
 
   // Pull Weeks
-  const weeksDbId = process.env.WEEKS_DATABASE_ID;
-  if (weeksDbId) {
+  const weeksDbId = currentTable("weeks");
+  {
     spinner.start("Pulling weeks...");
     const pages = await db.queryDatabaseAll(weeksDbId);
     plan.weeks = pages.map((page) => {
@@ -169,8 +177,8 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Months
-  const monthsDbId = process.env.MONTHS_DATABASE_ID;
-  if (monthsDbId) {
+  const monthsDbId = currentTable("months");
+  {
     spinner.start("Pulling months...");
     const pages = await db.queryDatabaseAll(monthsDbId);
     plan.months = pages.map(extractAllProperties);
@@ -179,8 +187,11 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Rocks
-  const rocksDbId = process.env.NOTION_ROCKS_DATABASE_ID;
-  if (rocksDbId) {
+  // Optional: 2027 has no Big Rocks table. Said out loud, not skipped silently.
+  const rocksDbId = currentTable("rocks");
+  if (!rocksDbId) {
+    console.log(`  ⊘ rocks: the ${tables.currentYear()} tables list no Big Rocks table`);
+  } else {
     spinner.start("Pulling rocks...");
     const pages = await db.queryDatabaseAll(rocksDbId);
     plan.rocks = pages.map(extractAllProperties);
@@ -189,8 +200,8 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Events
-  const eventsDbId = process.env.NOTION_EVENTS_DATABASE_ID;
-  if (eventsDbId) {
+  const eventsDbId = currentTable("events");
+  {
     spinner.start("Pulling events...");
     const pages = await db.queryDatabaseAll(eventsDbId);
     plan.events = pages.map(extractAllProperties);
@@ -199,8 +210,8 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Trips
-  const tripsDbId = process.env.NOTION_TRIPS_DATABASE_ID;
-  if (tripsDbId) {
+  const tripsDbId = currentTable("trips");
+  {
     spinner.start("Pulling trips...");
     const pages = await db.queryDatabaseAll(tripsDbId);
     plan.trips = pages.map(extractAllProperties);
@@ -223,10 +234,8 @@ async function pullNycData(spinner) {
   const nyc = { _meta: { pulledAt: now } };
 
   for (const [key, dbConfig] of Object.entries(NYC_DATABASES)) {
-    const dbId = process.env[dbConfig.envVar];
-    if (!dbId) continue;
-
     try {
+      const dbId = tables.sharedTableId(dbConfig.sharedKey);
       spinner.start(`Pulling ${dbConfig.label}...`);
       const pages = await db.queryDatabaseAll(dbId);
       nyc[key] = pages.map(extractAllProperties);
@@ -253,10 +262,8 @@ async function pullRetroData(spinner) {
   const retro = { _meta: { pulledAt: now } };
 
   for (const [key, dbConfig] of Object.entries(RETRO_DATABASES)) {
-    const dbId = process.env[dbConfig.envVar];
-    if (!dbId) continue;
-
     try {
+      const dbId = currentTable(dbConfig.tableKey);
       spinner.start(`Pulling ${dbConfig.label}...`);
       const pages = await db.queryDatabaseAll(dbId);
       retro[key] = pages.map(extractAllProperties);
@@ -299,20 +306,10 @@ async function pullLifeData(spinner) {
   }
 
   for (const [key, dbConfig] of Object.entries(LIFE_DATABASES)) {
-    const dbId = process.env[dbConfig.envVar];
-    if (!dbId) {
-      // No env var on this machine — preserve the bucket another machine may
-      // have pulled (mirrors the error path below) and say so; a silent skip
-      // both drops the bucket from life.json and reads as a successful pull.
-      const preserved = Array.isArray(existingLife?.[key]) ? existingLife[key] : null;
-      if (preserved) life[key] = preserved;
-      spinner.stop(
-        `  ⊘ ${dbConfig.label}: env var ${dbConfig.envVar} not set${preserved ? ` (kept ${preserved.length} existing)` : ""}`
-      );
-      continue;
-    }
-
+    // A table missing from the tables file throws inside the try: the error
+    // path below keeps the existing bucket and says so (never a silent skip).
     try {
+      const dbId = currentTable(dbConfig.tableKey);
       spinner.start(`Pulling ${dbConfig.label}...`);
       const pages = await db.queryDatabaseAll(dbId);
       life[key] = pages.map(extractAllProperties);
@@ -551,7 +548,6 @@ async function pullCollectedData(spinner, startDate, endDate) {
     // pulling it again would duplicate every row (WoW shares Steam's DB).
     return (
       integration.databaseConfig &&
-      config.notion.databases[id] &&
       !integration.sharesDatabaseWith
     );
   });
@@ -596,8 +592,8 @@ async function pullSummaries(spinner) {
   };
 
   // Personal weekly summaries
-  const personalSummaryDbId = process.env.PERSONAL_WEEK_SUMMARY_DATABASE_ID;
-  if (personalSummaryDbId) {
+  const personalSummaryDbId = currentTable("personalSummary");
+  {
     spinner.start("Pulling personal weekly summaries...");
     const pages = await db.queryDatabaseAll(personalSummaryDbId);
     summaries.personalWeekly = pages.map(extractAllProperties);
@@ -608,8 +604,8 @@ async function pullSummaries(spinner) {
   }
 
   // Work weekly summaries
-  const workSummaryDbId = process.env.WORK_WEEK_SUMMARY__DATABASE_ID;
-  if (workSummaryDbId) {
+  const workSummaryDbId = currentTable("workSummary");
+  {
     spinner.start("Pulling work weekly summaries...");
     const pages = await db.queryDatabaseAll(workSummaryDbId);
     summaries.workWeekly = pages.map(extractAllProperties);
@@ -618,8 +614,8 @@ async function pullSummaries(spinner) {
   }
 
   // Personal monthly recaps
-  const personalRecapDbId = process.env.PERSONAL_MONTHLY_RECAP_DATABASE_ID;
-  if (personalRecapDbId) {
+  const personalRecapDbId = currentTable("personalMonthlyRecap");
+  {
     spinner.start("Pulling personal monthly recaps...");
     const pages = await db.queryDatabaseAll(personalRecapDbId);
     summaries.personalMonthlyRecap = pages.map(extractAllProperties);
@@ -630,8 +626,8 @@ async function pullSummaries(spinner) {
   }
 
   // Work monthly recaps
-  const workRecapDbId = process.env.WORK_MONTHLY_RECAP_DATABASE_ID;
-  if (workRecapDbId) {
+  const workRecapDbId = currentTable("workMonthlyRecap");
+  {
     spinner.start("Pulling work monthly recaps...");
     const pages = await db.queryDatabaseAll(workRecapDbId);
     summaries.workMonthlyRecap = pages.map(extractAllProperties);

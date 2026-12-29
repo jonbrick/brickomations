@@ -4,30 +4,31 @@
  * Which id-less rows `yarn push` may create, and where. Creates are opt-in:
  * a row must be staged with `_create: true` and no `_notionId`.
  *
- * - tasks  → 2026 Tasks (reset:apply's new done tasks; reset:apply dedupes
+ * - tasks  → Tasks (reset:apply's new done tasks; reset:apply dedupes
  *            them at staging time)
  * - events → Events, deduped on Event Name + Date
  * - trips  → Trips, deduped on Trip Name + Date
  *
- * Events and Trips creates are held to the CREATE_YEAR table: before the
- * first create the target database's title is read and must name that year,
- * so a .env pointed at next year's table (during year rollover) can't
- * receive rows meant for this one.
+ * Each create goes to the table of its own year: the year of the row's date
+ * (Date for events and trips, Due Date for tasks), or the current year when
+ * the row is undated. Events and Trips are also held by title: before the
+ * first create into a table its title is read and must name that year, so
+ * a tables file pointing a year at the wrong table can't receive the row.
  */
 
-const CREATE_YEAR = "2026";
+const tables = require("../config/tables");
 
 const CREATE_TARGETS = {
-  tasks: { envVar: "TASKS_DATABASE_ID" },
+  tasks: { tableKey: "tasks", yearDateKey: "Due Date" },
   events: {
-    envVar: "NOTION_EVENTS_DATABASE_ID",
+    tableKey: "events",
     titleKey: "Event Name",
     dateKey: "Date",
     dedupe: true,
     yearGuard: true,
   },
   trips: {
-    envVar: "NOTION_TRIPS_DATABASE_ID",
+    tableKey: "trips",
     titleKey: "Trip Name",
     dateKey: "Date",
     dedupe: true,
@@ -108,19 +109,31 @@ function databaseTitle(database) {
   return (database?.title || []).map((t) => t.plain_text ?? t.text?.content ?? "").join("").trim();
 }
 
-/** Throws unless the database title names CREATE_YEAR (and no other year). */
-function assertCreateYear(title, label) {
+/**
+ * The year whose table a staged create goes to: the year of its date (the
+ * week's year — Fri 2027-01-01 is 2026), or the current year when undated.
+ */
+function createYear(record, configKey) {
+  const target = CREATE_TARGETS[configKey] || {};
+  const key = target.yearDateKey || target.dateKey;
+  const date = key ? String(record[key] || "") : "";
+  return /^\d{4}-\d{2}-\d{2}/.test(date) ? tables.yearOf(date.slice(0, 10)) : tables.currentYear();
+}
+
+/** Throws unless the database title names `year` (and no other year). */
+function assertCreateYear(title, label, year) {
+  const want = String(year);
   const years = title.match(/\b20\d{2}\b/g) || [];
-  if (!years.includes(CREATE_YEAR) || years.some((y) => y !== CREATE_YEAR)) {
+  if (!years.includes(want) || years.some((y) => y !== want)) {
     throw new Error(
-      `${label} target is "${title || "(untitled)"}", not a ${CREATE_YEAR} table — no rows created`
+      `${label} target is "${title || "(untitled)"}", not a ${want} table — no rows created`
     );
   }
 }
 
 module.exports = {
-  CREATE_YEAR,
   CREATE_TARGETS,
+  createYear,
   isStagedCreate,
   planCreates,
   databaseTitle,

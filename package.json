@@ -5,6 +5,9 @@
   "main": "src/index.js",
   "scripts": {
     "test": "node test/run.js",
+    "tables:build": "node cli/tables-build.js",
+    "tables:check": "node cli/tables-check.js",
+    "rollover:dry-run": "node cli/rollover-dry-run.js",
     "pull": "node cli/pull.js",
     "pull:linear": "node cli/pull-linear.js",
     "linear:week": "node cli/pull-linear.js --tasks-only --days=8",

@@ -24,76 +24,103 @@ function validateConfig() {
     errors.push("NOTION_TOKEN is required");
   }
 
-  // Conditional validation: Only validate if database ID is set
+  // The Notion tables file must load, and the current year must list the
+  // integration tables. A missing table used to switch its checks off
+  // quietly; now it's an error.
+  const tablesConfig = require("./tables");
+  let year = null;
+  try {
+    tablesConfig.loadTables();
+    year = tablesConfig.currentYear();
+  } catch (error) {
+    errors.push(error.message);
+  }
+  const listed = (key) => {
+    if (year === null) return false;
+    try {
+      return !!tablesConfig.tableId(key, year);
+    } catch (error) {
+      errors.push(error.message);
+      return false;
+    }
+  };
+  const has = {
+    oura: listed("oura"),
+    strava: listed("strava"),
+    githubPersonal: listed("githubPersonal"),
+    githubWork: listed("githubWork"),
+    steam: listed("steam"),
+    withings: listed("withings"),
+  };
 
   // Oura validation
-  if (notion.databases.oura) {
+  if (has.oura) {
     if (!process.env.OURA_TOKEN) {
       errors.push(
-        "OURA_TOKEN is required (NOTION_SLEEP_DATABASE_ID is configured)"
+        "OURA_TOKEN is required (the Oura (Sleep) table is listed)"
       );
     }
   }
 
   // Strava validation
-  if (notion.databases.strava) {
+  if (has.strava) {
     if (!process.env.STRAVA_CLIENT_ID) {
       errors.push(
-        "STRAVA_CLIENT_ID is required (NOTION_WORKOUTS_DATABASE_ID is configured)"
+        "STRAVA_CLIENT_ID is required (the Strava (Workouts) table is listed)"
       );
     }
     if (!process.env.STRAVA_CLIENT_SECRET) {
       errors.push(
-        "STRAVA_CLIENT_SECRET is required (NOTION_WORKOUTS_DATABASE_ID is configured)"
+        "STRAVA_CLIENT_SECRET is required (the Strava (Workouts) table is listed)"
       );
     }
     // Note: Access/refresh tokens are managed by TokenService, validate separately if needed
   }
 
   // GitHub Personal validation
-  if (notion.databases.githubPersonal) {
+  if (has.githubPersonal) {
     if (!sources.github.token) {
       errors.push(
-        "GitHub token unavailable from `gh auth token` (NOTION_PERSONAL_PRS_DATABASE_ID is configured). Run `gh auth login`."
+        "GitHub token unavailable from `gh auth token` (the Github Personal table is listed). Run `gh auth login`."
       );
     }
     if (!process.env.GITHUB_USERNAME) {
       errors.push(
-        "GITHUB_USERNAME is required (NOTION_PERSONAL_PRS_DATABASE_ID is configured)"
+        "GITHUB_USERNAME is required (the Github Personal table is listed)"
       );
     }
   }
 
   // GitHub Work validation
-  if (notion.databases.githubWork) {
+  if (has.githubWork) {
     if (!sources.github.token) {
       errors.push(
-        "GitHub token unavailable from `gh auth token` (NOTION_WORK_PRS_DATABASE_ID is configured). Run `gh auth login`."
+        "GitHub token unavailable from `gh auth token` (the Github Work table is listed). Run `gh auth login`."
       );
     }
     if (!process.env.GITHUB_USERNAME) {
       errors.push(
-        "GITHUB_USERNAME is required (NOTION_WORK_PRS_DATABASE_ID is configured)"
+        "GITHUB_USERNAME is required (the Github Work table is listed)"
       );
     }
   }
 
   // Steam validation
-  if (notion.databases.steam) {
+  if (has.steam) {
     // STEAM_URL is optional (has default), so no validation needed
     // But could add validation if custom URL is required
   }
 
   // Withings validation
-  if (notion.databases.withings) {
+  if (has.withings) {
     if (!process.env.WITHINGS_CLIENT_ID) {
       errors.push(
-        "WITHINGS_CLIENT_ID is required (NOTION_BODY_WEIGHT_DATABASE_ID is configured)"
+        "WITHINGS_CLIENT_ID is required (the Withings (Body Weight) table is listed)"
       );
     }
     if (!process.env.WITHINGS_CLIENT_SECRET) {
       errors.push(
-        "WITHINGS_CLIENT_SECRET is required (NOTION_BODY_WEIGHT_DATABASE_ID is configured)"
+        "WITHINGS_CLIENT_SECRET is required (the Withings (Body Weight) table is listed)"
       );
     }
     // Note: Access/refresh tokens are managed by TokenService
@@ -104,7 +131,7 @@ function validateConfig() {
     // Validate all database IDs are set
     const requiredDatabases = ["oura", "strava", "steam", "withings"];
     requiredDatabases.forEach((dbKey) => {
-      if (!notion.databases[dbKey]) {
+      if (!has[dbKey]) {
         errors.push(
           `NOTION database ID for ${dbKey} is required (strict validation enabled)`
         );
@@ -138,7 +165,7 @@ function validateConfig() {
   if (errors.length > 0) {
     console.error("\n❌ Configuration Errors:");
     errors.forEach((error) => console.error(`   - ${error}`));
-    console.error("\n💡 Check your .env file and compare with .env.example\n");
+    console.error("\n💡 Check your .env file (secrets) and the Notion tables file (yarn tables:check)\n");
     throw new Error("Configuration validation failed");
   }
 

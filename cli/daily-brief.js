@@ -48,8 +48,16 @@ const JOB_NAME = "brickomations-daily-brief";
 const CARRY_WINDOW_DAYS = 14;
 
 // Notion relation property names (property names, not database IDs).
-const WEEK_ROCKS_PROP = "🪨 2026 Rocks"; // on a 2026 Weeks record → rock IDs
-const TASK_ROCKS_PROP = "🪨 2026 Rocks"; // on a 2026 Tasks record → rock IDs
+// Rocks only exist in years whose tables list a Big Rocks table (2026; not
+// 2027) — otherwise both are null and no rock is read.
+const { col } = require("../src/config/tables");
+const { dataYear } = require("../src/utils/data-year");
+const DATA_YEAR = dataYear();
+const ROCKS_PROP = require("../src/config/tables").tableId("rocks", DATA_YEAR)
+  ? col("🪨 Rocks", DATA_YEAR)
+  : null;
+const WEEK_ROCKS_PROP = ROCKS_PROP; // on a Weeks record → rock IDs
+const TASK_ROCKS_PROP = ROCKS_PROP; // on a Tasks record → rock IDs
 
 // --- Date handling ---
 
@@ -115,7 +123,7 @@ function getTasks(life, date, rockById = new Map()) {
 
 /** {_notionId, title} of the first rock a task is related to, or null. */
 function taskRock(task, rockById) {
-  const ids = Array.isArray(task[TASK_ROCKS_PROP]) ? task[TASK_ROCKS_PROP] : [];
+  const ids = TASK_ROCKS_PROP && Array.isArray(task[TASK_ROCKS_PROP]) ? task[TASK_ROCKS_PROP] : [];
   const rock = ids.map((id) => rockById.get(id)).find(Boolean);
   return rock ? { _notionId: rock._notionId, title: rockTitle(rock) } : null;
 }
@@ -154,7 +162,7 @@ function getWeek(plan, date) {
 function getRocks(plan, weekRecord, date) {
   const rocks = Array.isArray(plan.rocks) ? plan.rocks : [];
   const byId = new Map(rocks.map((r) => [r._notionId, r]));
-  const relIds = (weekRecord && weekRecord[WEEK_ROCKS_PROP]) || [];
+  const relIds = (WEEK_ROCKS_PROP && weekRecord && weekRecord[WEEK_ROCKS_PROP]) || [];
   let picked = relIds.map((id) => byId.get(id)).filter(Boolean);
   if (picked.length === 0) {
     picked = rocks.filter(

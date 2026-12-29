@@ -27,7 +27,6 @@ Object.keys(properties).forEach((key) => {
 });
 
 module.exports = {
-  database: process.env.PERSONAL_WEEK_SUMMARY_DATABASE_ID,
   properties,
   fieldMappings,
 };

@@ -463,12 +463,15 @@ class NotionDatabase {
   _getPropertyType(databaseId, propertyName) {
     const properties = config.notion.properties;
 
-    // Find the database key that matches this databaseId
-    for (const dbKey in properties) {
-      const dbId = config.notion.databases[dbKey];
-      if (dbId === databaseId) {
-        // Find the property that matches the propertyName
+    // Which table (any year) this ID is, then that table's property config.
+    // Older config keys (linearTasks, wow, …) name the same tables.
+    const tables = require("../config/tables");
+    const found = tables.findTable(databaseId);
+    if (found) {
+      const keys = [found.key, ...Object.keys(tables.ALIASES).filter((k) => tables.ALIASES[k] === found.key)];
+      for (const dbKey of keys) {
         const props = properties[dbKey];
+        if (!props) continue;
         for (const propKey in props) {
           if (props[propKey].name === propertyName) {
             return props[propKey].type || "rich_text";

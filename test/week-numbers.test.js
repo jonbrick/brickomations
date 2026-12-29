@@ -9,9 +9,6 @@ const { getWeekAndYear, getWeekNumber, parseWeekNumber, weeksInYear } = require(
 const { deriveWeeksAndMonths } = require("../src/utils/cli");
 const { deriveWeeksFromDateRange, getWeeksForMonthLocal } = require("../src/utils/date-pickers");
 const {
-  yearFromYearsRows,
-  splitWeeksByTablesYear,
-  resolveMonthsForTables,
   weeksRelationIds,
   weekRowDateProblem,
   localDay,
@@ -27,7 +24,6 @@ const range = (w, y) => {
   return `${localDay(startDate)}..${localDay(endDate)}`;
 };
 const label = (weeks) => weeks.map((w) => `W${w.weekNumber}/${w.year}`).join(" ");
-const yearsRow = (title) => ({ properties: { Year: { title: [{ plain_text: title }] } } });
 
 async function assertRejects(promise, pattern) {
   try {
@@ -123,78 +119,6 @@ module.exports = {
   },
   "month view: January 2027 starts with Week 53 of 2026"() {
     assertEqual(label(getWeeksForMonthLocal(2027, 1)), "W53/2026 W1/2027 W2/2027 W3/2027 W4/2027 W5/2027");
-  },
-
-  // ── Which year .env's tables belong to ──
-  "the Years table's one row names the tables' year"() {
-    assertEqual(yearFromYearsRows([yearsRow("2027")], "Year"), 2027);
-  },
-  "an empty or mixed Years table fails loudly"() {
-    for (const rows of [[], [yearsRow("2026"), yearsRow("2027")], [yearsRow("Twenty")]]) {
-      let threw = false;
-      try {
-        yearFromYearsRows(rows, "Year");
-      } catch (e) {
-        threw = true;
-      }
-      assert(threw, `should throw for ${JSON.stringify(rows)}`);
-    }
-  },
-
-  // ── Weeks from a different year are skipped ──
-  "2026 tables on Fri 2027-01-01: Week 1 of 2027 is skipped"() {
-    const { weeks } = deriveWeeksAndMonths(day("2026-12-20"), day("2027-01-09"));
-    const { keep, skipped } = splitWeeksByTablesYear(weeks, 2026);
-    assertEqual(label(keep), "W52/2026 W53/2026");
-    assertEqual(label(skipped), "W1/2027");
-  },
-  "2027 tables on Sun 2027-01-03, window back into December 2026: Week 53 of 2026 is skipped"() {
-    const { weeks } = deriveWeeksAndMonths(day("2026-12-27"), day("2027-01-16"));
-    const { keep, skipped } = splitWeeksByTablesYear(weeks, 2027);
-    assertEqual(label(keep), "W1/2027 W2/2027");
-    assertEqual(label(skipped), "W53/2026");
-  },
-  "2027 tables mid-week Wed 2027-01-06 (window Dec 27 – Jan 16): same split"() {
-    const { weeks } = deriveWeeksAndMonths(day("2026-12-27"), day("2027-01-16"));
-    assertEqual(label(splitWeeksByTablesYear(weeks, 2027).keep), "W1/2027 W2/2027");
-  },
-
-  // ── Months from a different year are skipped; same-year gaps fail loudly ──
-  async "2026 tables: January 2027 is skipped, December 2026 resolved"() {
-    const asked = [];
-    const getWeeks = async (y, m) => {
-      asked.push(`${y}-${m}`);
-      return [{ weekNumber: 53, year: 2026 }];
-    };
-    const { months, skipped } = await resolveMonthsForTables(
-      [{ month: 12, year: 2026 }, { month: 1, year: 2027 }],
-      2026,
-      getWeeks
-    );
-    assertEqual(months.map((m) => `${m.year}-${m.month}`).join(" "), "2026-12");
-    assertEqual(skipped.map((m) => `${m.year}-${m.month}`).join(" "), "2027-1");
-    assertEqual(asked.join(" "), "2026-12", "never looks up the other year's month");
-  },
-  async "2027 tables, window back into December 2026: December 2026 is skipped"() {
-    const { months, skipped } = await resolveMonthsForTables(
-      [{ month: 12, year: 2026 }, { month: 1, year: 2027 }],
-      2027,
-      async () => [{ weekNumber: 1, year: 2027 }]
-    );
-    assertEqual(months.map((m) => `${m.year}-${m.month}`).join(" "), "2027-1");
-    assertEqual(skipped.map((m) => `${m.year}-${m.month}`).join(" "), "2026-12");
-  },
-  async "2026 tables: December 2026 with no weeks still fails loudly"() {
-    await assertRejects(
-      resolveMonthsForTables([{ month: 12, year: 2026 }], 2026, async () => []),
-      /No weeks found for 2026-12/
-    );
-  },
-  async "2027 tables: January 2027 with no weeks still fails loudly"() {
-    await assertRejects(
-      resolveMonthsForTables([{ month: 12, year: 2026 }, { month: 1, year: 2027 }], 2027, async () => []),
-      /No weeks found for 2027-01/
-    );
   },
 
   // ── A same-year summary row that doesn't match fails loudly ──

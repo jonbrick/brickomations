@@ -431,7 +431,8 @@ const CALENDARS = {
   },
   tasks: {
     id: "tasks",
-    envVar: "TASKS_DATABASE_ID",
+    // A Notion table, not a calendar: each year's Tasks table (src/config/tables.js).
+    tableKey: "tasks",
     name: "Personal Tasks",
     emoji: "🌱",
     dataFields: [],
@@ -500,7 +501,8 @@ const CALENDARS = {
   },
   workTasks: {
     id: "workTasks",
-    envVar: "TASKS_DATABASE_ID",
+    // A Notion table, not a calendar: each year's Tasks table (src/config/tables.js).
+    tableKey: "tasks",
     name: "Work Tasks",
     emoji: "💼",
     dataFields: [],
@@ -718,7 +720,7 @@ const SUMMARY_GROUPS = {
     name: "Personal Tasks",
     emoji: "🌱",
     isNotionSource: true,
-    databaseIdEnvVar: "TASKS_DATABASE_ID",
+    tableKey: "tasks", // each year's Tasks table, from src/config/tables.js
     sourceType: "personal",
     summarize: true,
     processingPattern: "categoryBased",
@@ -728,7 +730,7 @@ const SUMMARY_GROUPS = {
     name: "Work Tasks",
     emoji: "💼",
     isNotionSource: true,
-    databaseIdEnvVar: "TASKS_DATABASE_ID",
+    tableKey: "tasks", // each year's Tasks table, from src/config/tables.js
     sourceType: "work",
     summarize: true,
     processingPattern: "categoryBased",
@@ -778,7 +780,7 @@ const INTEGRATIONS = {
   oura: {
     id: "oura",
     name: "Oura (Sleep)",
-    notionDbEnvVar: "NOTION_SLEEP_DATABASE_ID",
+    tableKey: "oura", // per year, src/config/tables.js
     calendarRouting: ["normalWakeUp", "sleepIn", "naps"],
     collect: true,
     displayMetadata: {
@@ -819,7 +821,7 @@ const INTEGRATIONS = {
   strava: {
     id: "strava",
     name: "Strava (Workouts)",
-    notionDbEnvVar: "NOTION_WORKOUTS_DATABASE_ID",
+    tableKey: "strava", // per year, src/config/tables.js
     calendarRouting: ["workout"],
     collect: true,
     displayMetadata: {
@@ -863,7 +865,7 @@ const INTEGRATIONS = {
   githubPersonal: {
     id: "githubPersonal",
     name: "GitHub Personal (Activity)",
-    notionDbEnvVar: "NOTION_PERSONAL_PRS_DATABASE_ID",
+    tableKey: "githubPersonal", // per year, src/config/tables.js
     calendarRouting: ["personalPRs"],
     collect: true,
     displayMetadata: {
@@ -933,7 +935,7 @@ const INTEGRATIONS = {
   githubWork: {
     id: "githubWork",
     name: "GitHub Work (PRs)",
-    notionDbEnvVar: "NOTION_WORK_PRS_DATABASE_ID",
+    tableKey: "githubWork", // per year, src/config/tables.js
     calendarRouting: ["workPRs"],
     collect: true,
     displayMetadata: {
@@ -1008,7 +1010,7 @@ const INTEGRATIONS = {
   steam: {
     id: "steam",
     name: "Steam",
-    notionDbEnvVar: "NOTION_VIDEO_GAMES_DATABASE_ID",
+    tableKey: "steam", // per year, src/config/tables.js
     calendarRouting: ["videoGames"],
     collect: true,
     displayMetadata: {
@@ -1067,7 +1069,7 @@ const INTEGRATIONS = {
   wow: {
     id: "wow",
     name: "WoW",
-    notionDbEnvVar: "NOTION_VIDEO_GAMES_DATABASE_ID",
+    tableKey: "steam", // per year, src/config/tables.js
     sharesDatabaseWith: "steam",
     calendarRouting: ["videoGames"],
     collect: true,
@@ -1088,7 +1090,7 @@ const INTEGRATIONS = {
   withings: {
     id: "withings",
     name: "Withings (Body Weight)",
-    notionDbEnvVar: "NOTION_BODY_WEIGHT_DATABASE_ID",
+    tableKey: "withings", // per year, src/config/tables.js
     calendarRouting: ["bodyWeight"],
     collect: true,
     displayMetadata: {
@@ -1129,7 +1131,7 @@ const INTEGRATIONS = {
   bloodPressure: {
     id: "bloodPressure",
     name: "Blood Pressure",
-    notionDbEnvVar: "NOTION_BLOOD_PRESSURE_DATABASE_ID",
+    tableKey: "bloodPressure", // per year, src/config/tables.js
     calendarRouting: ["bloodPressure"],
     collect: true,
     updateCalendar: true,
@@ -1166,7 +1168,7 @@ const INTEGRATIONS = {
   medications: {
     id: "medications",
     name: "Medications",
-    notionDbEnvVar: "NOTION_MEDICATIONS_DATABASE_ID",
+    tableKey: "medications", // per year, src/config/tables.js
     calendarRouting: ["medications"],
     collect: false,
     updateCalendar: true,
@@ -1195,7 +1197,7 @@ const INTEGRATIONS = {
   supplements: {
     id: "supplements",
     name: "Supplements",
-    notionDbEnvVar: "NOTION_SUPPLEMENTS_DATABASE_ID",
+    tableKey: "supplements", // per year, src/config/tables.js
     calendarRouting: ["supplements"],
     collect: false,
     updateCalendar: true,
@@ -1224,7 +1226,7 @@ const INTEGRATIONS = {
   events: {
     id: "events",
     name: "Events",
-    notionDbEnvVar: "NOTION_EVENTS_DATABASE_ID",
+    tableKey: "events", // per year, src/config/tables.js
     calendarRouting: ["events"],
     collect: false,
     updateCalendar: true,
@@ -1259,7 +1261,7 @@ const INTEGRATIONS = {
   trips: {
     id: "trips",
     name: "Trips",
-    notionDbEnvVar: "NOTION_TRIPS_DATABASE_ID",
+    tableKey: "trips", // per year, src/config/tables.js
     calendarRouting: ["trips"],
     collect: false,
     updateCalendar: true,
@@ -1351,7 +1353,7 @@ function verifyDerivation(personalSources = null, workSources = null) {
         required: false,
         sourceType: group.sourceType,
         isNotionSource: true,
-        databaseId: process.env[group.databaseIdEnvVar],
+        tableKey: group.tableKey,
       };
 
       if (group.sourceType === "personal") {
@@ -1550,11 +1552,9 @@ function compareGroups(groupId, derivedGroup, existingGroup, errors, warnings) {
       );
       return;
     }
-    if (derivedGroup.databaseId !== existingGroup.databaseId) {
+    if (derivedGroup.tableKey !== existingGroup.tableKey) {
       warnings.push(
-        `⚠️  databaseId differs for ${groupId}: derived uses ${
-          derivedGroup.databaseId ? "env var" : "undefined"
-        }, existing uses ${existingGroup.databaseId ? "env var" : "undefined"}`,
+        `⚠️  tableKey differs for ${groupId}: derived "${derivedGroup.tableKey}", existing "${existingGroup.tableKey}"`,
       );
     }
     return;
@@ -1881,7 +1881,7 @@ function deriveDataSources() {
     if (group.isNotionSource) {
       source.type = "notion_database";
       source.apiSource = "notion";
-      source.database = process.env[group.databaseIdEnvVar];
+      source.tableKey = group.tableKey;
 
       // Get calendar config (tasks/workTasks calendar has same id as group)
       const calendar = CALENDARS[groupId];
@@ -2070,9 +2070,10 @@ function isSourceAvailable(sourceId) {
     return Object.values(source.calendars).some((id) => id);
   }
 
-  // For database sources, check if database ID exists
-  if (source.database) {
-    return !!source.database;
+  // For Notion table sources: listed for some year in the Notion tables
+  // file (throws when no year lists it — never a quiet "unavailable").
+  if (source.tableKey) {
+    return require("./tables").tableIdsAllYears(source.tableKey).length > 0;
   }
 
   return false;

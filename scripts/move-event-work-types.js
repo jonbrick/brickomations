@@ -20,7 +20,9 @@ require("dotenv").config();
 const { Client } = require("@notionhq/client");
 
 const TOKEN = process.env.NOTION_TOKEN;
-const DB = process.env.NOTION_EVENTS_DATABASE_ID;
+// A one-off on the 2026 Events table (done Fri 2026-10-16), pinned to that
+// year in the tables file.
+const DB = require("../src/config/tables").tableId("events", 2026);
 const WORK = "💼 Work";
 
 const WORK_TYPES = new Set([
@@ -50,7 +52,7 @@ async function queryAll(client) {
 
 async function main() {
   if (!TOKEN || !DB) {
-    console.error("Missing NOTION_TOKEN / NOTION_EVENTS_DATABASE_ID");
+    console.error("Missing NOTION_TOKEN or the 2026 Events table");
     process.exit(1);
   }
   const apply = process.argv.includes("--apply");

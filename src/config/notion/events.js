@@ -21,7 +21,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_EVENTS_DATABASE_ID,
 
   properties: {
     eventName: { name: "Event Name", type: "title", enabled: true },

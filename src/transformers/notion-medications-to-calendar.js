@@ -47,7 +47,7 @@ function transformMedicationToCalendarEvent(record, repo) {
   const status = classifyDayStatus(get(props.status));
   if (status.kind === "missing") {
     throw new Error(
-      `Medications record for ${date} has no Status value — the Status formula on the 💊 2026 Medication DB is the sync contract`
+      `Medications record for ${date} has no Status value — the Status formula on the Medications table is the sync contract`
     );
   }
   if (status.kind === "conflict") {

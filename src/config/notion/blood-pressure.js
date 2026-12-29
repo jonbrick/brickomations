@@ -21,7 +21,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_BLOOD_PRESSURE_DATABASE_ID,
   
   properties: {
     measurementId: { name: "Measurement ID", type: "text", enabled: true },

@@ -29,8 +29,11 @@ const PLUMBING_KEYS = new Set([
   "_contentHash",
 ]);
 
-const WEEKS_RELATION = "⏰ 2026 Weeks";
-const MONTHS_RELATION = "🗓️ 2026 Months";
+const { col } = require("../src/config/tables");
+const { dataYear } = require("../src/utils/data-year");
+const DATA_YEAR = dataYear();
+const WEEKS_RELATION = col("⏰ Weeks", DATA_YEAR);
+const MONTHS_RELATION = col("🗓️ Months", DATA_YEAR);
 
 // Forward-lookahead window for events/trips past the plan span (3 weeks).
 const LOOKAHEAD_DAYS = 21;
@@ -225,7 +228,7 @@ const SETTLED = new Set(["🟢 Done", "🛑 Canceled", "🫥 Gone"]);
 // Considering / To Do / To Book / Scheduled / Doing, all of which stay live.
 // Canon: notion-conventions § 2026 Goals.
 const GOAL_CLOSED = new Set(["🟢 Done", "↗️ Next Year", "❌ Cancelled"]);
-const PROJECTS_RELATION = "💎 2026 Projects";
+const PROJECTS_RELATION = col("💎 Projects", DATA_YEAR);
 
 // Open-task count per project id, from the tasks' project relation. Notion's
 // `Open Tasks` formula is a rendered string (and null on work rows), so the

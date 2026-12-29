@@ -20,13 +20,16 @@ const { loadJson, SETTLED, GOAL_CLOSED } = require("./plan-bundle");
 const { pretty, ymd, statusRank } = require("./render-portfolio");
 
 const GOALS_RELATION_ON_PROJECT = "🏆 Goal";
-const PROJECTS_RELATION_ON_GOAL = "🔨 2026 Projects";
-const PROJECTS_RELATION_ON_TASK = "💎 2026 Projects";
-const GOALS_ROLLUP_ON_TASK = "🏆 2026 Goals";
-const EVENTS_RELATION_ON_GOAL = "🎟️ 2026 Events";
-const TRIPS_RELATION_ON_GOAL = "✈️ 2026 Trips";
-const HIGH_LEVEL_GOALS_RELATION_ON_GOAL = "🏔️ 2026 High Level Goals";
-const GOAL_THEMES_RELATION_ON_GOAL = "🔗 2026 Goal Themes";
+const { col } = require("../src/config/tables");
+const { dataYear } = require("../src/utils/data-year");
+const DATA_YEAR = dataYear();
+const PROJECTS_RELATION_ON_GOAL = col("🔨 Projects", DATA_YEAR);
+const PROJECTS_RELATION_ON_TASK = col("💎 Projects", DATA_YEAR);
+const GOALS_ROLLUP_ON_TASK = col("🏆 Goals", DATA_YEAR);
+const EVENTS_RELATION_ON_GOAL = col("🎟️ Events", DATA_YEAR);
+const TRIPS_RELATION_ON_GOAL = col("✈️ Trips", DATA_YEAR);
+const HIGH_LEVEL_GOALS_RELATION_ON_GOAL = col("🏔️ High Level Goals", DATA_YEAR);
+const GOAL_THEMES_RELATION_ON_GOAL = col("🔗 Goal Themes", DATA_YEAR);
 
 const YEAR = 2026;
 const YEAR_END = `${YEAR}-12-31`;

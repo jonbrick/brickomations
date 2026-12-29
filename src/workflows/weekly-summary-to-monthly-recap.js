@@ -49,17 +49,17 @@ async function generateMonthlyRecap(
     }
 
     // Initialize database
-    const summaryDb = new SummaryDatabase(recapType);
+    const summaryDb = new SummaryDatabase(recapType, year);
 
     if (!summaryDb.databaseId) {
       throw new Error(
-        `${recapType} weekly summary database ID is not configured. Set ${recapType.toUpperCase()}_WEEK_SUMMARY_ID in .env`
+        `${recapType} weekly summary table isn't listed for ${year} in the Notion tables file`
       );
     }
 
     if (!summaryDb.monthlyDatabaseId) {
       throw new Error(
-        `${recapType} monthly recap database ID is not configured. Set ${recapType.toUpperCase()}_MONTHLY_RECAP_DATABASE_ID in .env`
+        `${recapType} monthly recap table isn't listed for ${year} in the Notion tables file`
       );
     }
 

@@ -14,6 +14,9 @@ if (!type || !["personal", "work"].includes(type)) {
 
 const summaries = require("../data/summaries.json");
 const plan = require("../data/plan.json");
+const { col, currentYear } = require("../src/config/tables");
+// Column names carry the year plan.json was pulled for.
+const MONTHS_RELATION = col("🗓️ Months", plan._meta?.year || currentYear());
 const isPersonal = type === "personal";
 const recaps = isPersonal
   ? summaries.personalMonthlyRecap || []
@@ -75,7 +78,7 @@ const weeks = plan.weeks || [];
 function monthRange(monthIds, monthNum) {
   let year = null;
   const related = weeks.filter((w) =>
-    (w["🗓️ 2026 Months"] || []).some((id) => monthIds.includes(id))
+    (w[MONTHS_RELATION] || []).some((id) => monthIds.includes(id))
   );
   const sameMonth = related.find(
     (w) => Number((w["Date Range (SET)"] || "").slice(5, 7)) === monthNum
@@ -99,7 +102,7 @@ for (const r of recaps) {
   const title = r["Month Recap"] || "";
   const monthMatch = title.match(/^(\d{1,2})\./);
   const monthNum = monthMatch ? Number(monthMatch[1]) : null;
-  const range = monthNum ? monthRange(r["🗓️ 2026 Months"] || [], monthNum) : null;
+  const range = monthNum ? monthRange(r[MONTHS_RELATION] || [], monthNum) : null;
   const future = !!range && range.start > today;
   const inMonth = !!range && !future && today <= range.end;
   const aiRecap = (r["AI Recap"] || "").trim();

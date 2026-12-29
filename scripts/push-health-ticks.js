@@ -37,7 +37,7 @@
 require("dotenv").config();
 const fs = require("fs");
 const path = require("path");
-const config = require("../src/config");
+const tables = require("../src/config/tables");
 const NotionDatabase = require("../src/databases/NotionDatabase");
 const { todayString } = require("../src/workflows/reset-today");
 const {
@@ -75,17 +75,21 @@ const errors = entries
   .map(([i, err]) => `  entry ${i + 1}: ${err} — ${JSON.stringify(entries[i])}`);
 if (errors.length) fail(`invalid entries, nothing written:\n${errors.join("\n")}`);
 
-for (const t of new Set(entries.map((e) => e.tracker))) {
-  if (!config.notion.databases[TRACKERS[t].configKey]) {
-    const envVar = t === "meds" ? "NOTION_MEDICATIONS_DATABASE_ID" : "NOTION_SUPPLEMENTS_DATABASE_ID";
-    fail(`${t}: ${envVar} is not set in .env`);
+// Each day's row lives in its own year's table (the year of its week: Fri
+// 2027-01-01 is in 2026's table). Every entry's table is resolved before
+// any write, so a year missing from the tables file fails the whole run.
+for (const e of entries) {
+  try {
+    tables.tableId(TRACKERS[e.tracker].configKey, tables.yearOf(e.date));
+  } catch (err) {
+    fail(`${e.tracker} ${e.date}: ${err.message}`);
   }
 }
 
-/** The rows whose Date is exactly this day. */
+/** The rows whose Date is exactly this day, from that day's year's table. */
 async function rowsFor(db, tracker, date) {
   const t = TRACKERS[tracker];
-  return db.queryDatabaseAll(config.notion.databases[t.configKey], {
+  return db.queryDatabaseAll(tables.tableId(t.configKey, tables.yearOf(date)), {
     property: t.props.date.name,
     date: { equals: date },
   });

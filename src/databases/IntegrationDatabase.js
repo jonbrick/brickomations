@@ -5,6 +5,14 @@ const NotionDatabase = require("./NotionDatabase");
 const config = require("../config");
 const { formatDate } = require("../utils/date");
 const { INTEGRATIONS } = require("../config/unified-sources");
+const tables = require("../config/tables");
+
+// Each integration has one table per year (src/config/tables.js).
+// - Reads (date ranges, unique-ID lookups) query EVERY listed year's table and
+//   combine the rows: a year's table can hold rows dated in the other year,
+//   and a duplicate check must see both.
+// - Creates go to the table of the record's own date (the year of its week).
+// - Updates go by page ID, so they land in whichever table holds the row.
 
 class IntegrationDatabase extends NotionDatabase {
   /**
@@ -31,7 +39,6 @@ class IntegrationDatabase extends NotionDatabase {
     this.configKey = configKey;
     this.databaseConfig = integration.databaseConfig;
     this.props = config.notion.properties[configKey];
-    this.databaseId = config.notion.databases[configKey];
 
     // Validate props exist
     if (!this.props) {
@@ -39,6 +46,44 @@ class IntegrationDatabase extends NotionDatabase {
         `Properties not found in config for ${configKey}. Check that config.notion.properties.${configKey} is properly loaded.`
       );
     }
+  }
+
+  /** Every listed year's table for this integration: [{year, id}]. */
+  tablesAllYears() {
+    return tables.tableIdsAllYears(this.configKey);
+  }
+
+  /** The table for a record dated `date` (the year of its week). */
+  databaseIdForDate(date) {
+    return tables.tableId(this.configKey, tables.yearOf(date));
+  }
+
+  /** Notion name of this integration's date property. */
+  datePropertyName() {
+    const key = this.databaseConfig.dateProperty;
+    return this.props[key] ? config.notion.getPropertyName(this.props[key]) : key;
+  }
+
+  /**
+   * The table a new row belongs in, from the date in its properties. Throws
+   * when the row has no date: a dated table can't take an undated row.
+   */
+  databaseIdForProperties(properties) {
+    const name = this.datePropertyName();
+    const value = properties ? properties[name] : null;
+    if (!value) {
+      throw new Error(`Can't pick a year for a new ${this.configKey} row: it has no "${name}" date`);
+    }
+    return this.databaseIdForDate(value);
+  }
+
+  /** Query every year's table with the same filter; rows combined. */
+  async queryAllYears(filter) {
+    const rows = [];
+    for (const { id } of this.tablesAllYears()) {
+      rows.push(...(await this.queryDatabaseAll(id, filter)));
+    }
+    return rows;
   }
 
   /**
@@ -78,11 +123,6 @@ class IntegrationDatabase extends NotionDatabase {
       return null;
     }
 
-    // Return null if databaseId is not configured
-    if (!this.databaseId) {
-      return null;
-    }
-
     const propertyName = config.notion.getPropertyName(
       this.props[this.databaseConfig.uniqueIdProperty]
     );
@@ -97,16 +137,20 @@ class IntegrationDatabase extends NotionDatabase {
         },
       };
 
-      const results = await this.queryDatabase(this.databaseId, filter);
-      return results.length > 0 ? results[0] : null;
+      for (const { id } of this.tablesAllYears()) {
+        const results = await this.queryDatabase(id, filter);
+        if (results.length > 0) return results[0];
+      }
+      return null;
     }
 
-    // Handle text type with findPageByProperty
-    return await this.findPageByProperty(
-      this.databaseId,
-      propertyName,
-      uniqueId
-    );
+    // Handle text type with findPageByProperty — every year, so a record
+    // already stored in the other year's table isn't created twice.
+    for (const { id } of this.tablesAllYears()) {
+      const found = await this.findPageByProperty(id, propertyName, uniqueId);
+      if (found) return found;
+    }
+    return null;
   }
 
   /**
@@ -118,10 +162,6 @@ class IntegrationDatabase extends NotionDatabase {
    */
   async getUnsynced(startDate, endDate) {
     try {
-      // Return empty array if databaseId is not configured
-      if (!this.databaseId) {
-        return [];
-      }
 
       // Get property names from config
       const datePropertyName = config.notion.getPropertyName(
@@ -155,7 +195,7 @@ class IntegrationDatabase extends NotionDatabase {
         ],
       };
 
-      return await this.queryDatabaseAll(this.databaseId, filter);
+      return await this.queryAllYears(filter);
     } catch (error) {
       throw new Error(
         `Failed to get unsynced ${this.configKey} records: ${error.message}`
@@ -197,10 +237,6 @@ class IntegrationDatabase extends NotionDatabase {
    */
   async getUnsyncedByCheckbox(startDate, endDate) {
     try {
-      // Return empty array if databaseId is not configured
-      if (!this.databaseId) {
-        return [];
-      }
 
       // Validate calendarCreatedProperty exists
       if (!this.databaseConfig.calendarCreatedProperty) {
@@ -264,7 +300,7 @@ class IntegrationDatabase extends NotionDatabase {
         ],
       };
 
-      return await this.queryDatabaseAll(this.databaseId, filter);
+      return await this.queryAllYears(filter);
     } catch (error) {
       throw new Error(
         `Failed to get unsynced ${this.configKey} records by checkbox: ${error.message}`
@@ -282,10 +318,6 @@ class IntegrationDatabase extends NotionDatabase {
    */
   async getAllInDateRange(startDate, endDate) {
     try {
-      // Return empty array if databaseId is not configured
-      if (!this.databaseId) {
-        return [];
-      }
 
       // Get date property name (handles both old and new patterns)
       const datePropertyConfigKey = this.databaseConfig.dateProperty;
@@ -319,7 +351,7 @@ class IntegrationDatabase extends NotionDatabase {
         ],
       };
 
-      return await this.queryDatabaseAll(this.databaseId, filter);
+      return await this.queryAllYears(filter);
     } catch (error) {
       throw new Error(
         `Failed to get all ${this.configKey} records in date range: ${error.message}`
@@ -337,10 +369,6 @@ class IntegrationDatabase extends NotionDatabase {
    */
   async getUnsyncedByEventId(startDate, endDate) {
     try {
-      // Return empty array if databaseId is not configured
-      if (!this.databaseId) {
-        return [];
-      }
 
       // Validate calendarEventIdProperty exists
       if (!this.databaseConfig.calendarEventIdProperty) {
@@ -404,7 +432,7 @@ class IntegrationDatabase extends NotionDatabase {
         ],
       };
 
-      return await this.queryDatabaseAll(this.databaseId, filter);
+      return await this.queryAllYears(filter);
     } catch (error) {
       throw new Error(
         `Failed to get unsynced ${this.configKey} records by event ID: ${error.message}`

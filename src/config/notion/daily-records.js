@@ -8,7 +8,6 @@
  * raw client.
  */
 module.exports = {
-  database: process.env.NOTION_DAILY_RECORDS_DATABASE_ID,
   properties: {
     day: { name: "Day", type: "title", enabled: true },
     date: { name: "Date", type: "date", enabled: true },

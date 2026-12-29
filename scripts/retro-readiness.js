@@ -50,6 +50,9 @@ const collected = require("../data/collected.json");
 const calendar = require("../data/calendar.json");
 const { healthGaps } = require("../src/utils/health-gaps");
 
+const { col, currentYear } = require("../src/config/tables");
+// Column names carry the year plan.json was pulled for.
+const WEEKS_RELATION = col("⏰ Weeks", plan._meta?.year || currentYear());
 const weeks = plan.weeks || [];
 const journalEntries = journal.entries || [];
 
@@ -130,7 +133,7 @@ function readingsInWeek(rows, startDate, endDate) {
 function openPastEvents(weekRec, cutoff) {
   if (!weekRec || !weekRec._notionId) return [];
   return (plan.events || [])
-    .filter((e) => (e["⏰ 2026 Weeks"] || []).includes(weekRec._notionId))
+    .filter((e) => (e[WEEKS_RELATION] || []).includes(weekRec._notionId))
     .filter((e) => EVENT_OPEN_STATUSES.has(e.Status))
     .filter((e) => {
       const last = dateOnly(e["Date End"]) || dateOnly(e.Date);

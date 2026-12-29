@@ -13,26 +13,27 @@ const {
 } = require("../src/workflows/weekly-summary-to-monthly-recap");
 const output = require("../src/utils/output");
 const { formatMonthlyRecapResult } = require("../src/utils/workflow-output");
-const {
-  getTablesYear,
-  resolveMonthsForTables,
-  skippedMonthMessage,
-} = require("../src/utils/tables-year");
-
 /**
- * The flagged months that belong to .env's tables, each with its weeks.
- * A month from another year (the sync window reaches across New Year's) is
- * skipped with a warning; a month from this year with no weeks still throws.
+ * The flagged months, each with its weeks. Each month uses its own calendar
+ * year's tables (December 2026 → 2026, January 2027 → 2027). A month whose
+ * year isn't in the Notion tables file, or that has no weeks, stops the run.
  */
 async function monthsForTables(flagMonths, getWeeksForMonthFromNotion) {
-  const tablesYear = await getTablesYear();
-  const { months, skipped } = await resolveMonthsForTables(
-    flagMonths,
-    tablesYear,
-    async (y, m) => (await getWeeksForMonthFromNotion(y, m)).weeks
-  );
-  skipped.forEach((m) => console.log(skippedMonthMessage(m, tablesYear)));
-  return months;
+  const listedYears = require("../src/config/tables").listedYears();
+  const resolved = [];
+  for (const { month, year } of flagMonths) {
+    if (!listedYears.includes(year)) {
+      throw new Error(
+        `${year}-${String(month).padStart(2, "0")} asked for, but the Notion tables file lists only ${listedYears.join(", ")}. Nothing written.`
+      );
+    }
+    const { weeks } = await getWeeksForMonthFromNotion(year, month);
+    if (!weeks || weeks.length === 0) {
+      throw new Error(`No weeks found for ${year}-${String(month).padStart(2, "0")}`);
+    }
+    resolved.push({ month, year, weeks });
+  }
+  return resolved;
 }
 
 const dryRun = process.argv.includes("--dry-run");
@@ -68,36 +69,21 @@ async function selectRecapType() {
 }
 
 /**
- * Check which recap types are available based on env vars
+ * Which recap types to run
  * @param {string} selectedType - Selected recap type ("all", "personal", "work")
  * @returns {Array<string>} Array of available types to process
  */
 function getAvailableRecapTypes(selectedType) {
+  // Both recap tables are listed per year in the Notion tables file; each
+  // month checks its own year's table when it's written (SummaryDatabase).
+  // Nothing is skipped because an env var is unset.
   const availableTypes = [];
-
-  if (selectedType === "all" || selectedType === "personal") {
-    if (process.env.PERSONAL_MONTHLY_RECAP_DATABASE_ID) {
-      availableTypes.push("personal");
-    } else {
-      console.log(
-        "⚠️  PERSONAL_MONTHLY_RECAP_DATABASE_ID not set, skipping Personal recap"
-      );
-    }
-  }
-
-  if (selectedType === "all" || selectedType === "work") {
-    if (process.env.WORK_MONTHLY_RECAP_DATABASE_ID) {
-      availableTypes.push("work");
-    } else {
-      console.log(
-        "⚠️  WORK_MONTHLY_RECAP_DATABASE_ID not set, skipping Work recap"
-      );
-    }
-  }
+  if (selectedType === "all" || selectedType === "personal") availableTypes.push("personal");
+  if (selectedType === "all" || selectedType === "work") availableTypes.push("work");
 
   if (availableTypes.length === 0) {
     throw new Error(
-      "No recap databases configured. Set PERSONAL_MONTHLY_RECAP_DATABASE_ID and/or WORK_MONTHLY_RECAP_DATABASE_ID in .env"
+      `Unknown recap type "${selectedType}" (personal, work or all)`
     );
   }
 
@@ -347,7 +333,7 @@ async function main() {
           // Update Personal database independently if successful
           if (results.personal && results.personal.success) {
             const SummaryDatabase = require("../src/databases/SummaryDatabase");
-            const personalDb = new SummaryDatabase("personal");
+            const personalDb = new SummaryDatabase("personal", year);
 
             spinner.stop();
             spinner = createSpinner("Finding Personal recap record...");
@@ -394,7 +380,7 @@ async function main() {
           // Update Work database independently if successful
           if (results.work && results.work.success) {
             const SummaryDatabase = require("../src/databases/SummaryDatabase");
-            const workDb = new SummaryDatabase("work");
+            const workDb = new SummaryDatabase("work", year);
 
             spinner.stop();
             spinner = createSpinner("Finding Work recap record...");

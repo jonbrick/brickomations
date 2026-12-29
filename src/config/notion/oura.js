@@ -22,7 +22,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_SLEEP_DATABASE_ID,
 
   properties: {
     awakeTime: { name: "Awake Time", type: "number", enabled: true },

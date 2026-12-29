@@ -19,6 +19,8 @@ const config = require("../config");
 const { CALENDARS } = require("../config/unified-sources");
 const GoogleCalendarService = require("../services/GoogleCalendarService");
 const IntegrationDatabase = require("../databases/IntegrationDatabase");
+const { splitEventsForRebuild } = require("../utils/daily-rebuild");
+const tables = require("../config/tables");
 const { formatDateOnly } = require("../utils/date");
 
 const TIME_ZONE = "America/New_York";
@@ -62,6 +64,9 @@ async function syncBloodPressureToCalendarDaily(startDate, endDate) {
   const props = config.notion.properties.bloodPressure;
   const results = { created: [], skipped: [], deleted: [], errors: [], total: 0 };
 
+  // Rows come from every year's table (a window can cross New Year). If any
+  // year the window needs isn't listed, stop before deleting anything.
+  tables.assertWindowYearsListed(startDate, endDate);
   const records = await repo.getAllInDateRange(startDate, endDate);
   results.total = records.length;
 
@@ -108,7 +113,10 @@ async function syncBloodPressureToCalendarDaily(startDate, endDate) {
   const listEnd = new Date(endDate);
   listEnd.setDate(listEnd.getDate() + 1);
   const existingEvents = await calendar.listEvents(calendarId, listStart, listEnd);
-  for (const event of existingEvents) {
+  // Only days this run rebuilds (inside the window) are deleted; the extra
+  // listed day on each side is left alone.
+  const { toDelete } = splitEventsForRebuild(existingEvents, startDate, endDate);
+  for (const event of toDelete) {
     try {
       await calendar.deleteEvent(calendarId, event.id);
       results.deleted.push({ eventId: event.id, date: event.start?.date });

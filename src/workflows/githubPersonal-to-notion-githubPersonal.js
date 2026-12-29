@@ -19,12 +19,6 @@ async function syncGitHubPersonalToNotion(activities, options = {}) {
   // Create repository instance
   const repo = new IntegrationDatabase("githubPersonal");
 
-  // Get database ID from config
-  const databaseId = config.notion.databases.githubPersonal;
-  if (!databaseId) {
-    throw new Error("Database ID not found for integration: githubPersonal");
-  }
-
   // Custom syncSingle function with upsert logic
   const syncSingle = async (item) => {
     try {
@@ -43,7 +37,8 @@ async function syncGitHubPersonalToNotion(activities, options = {}) {
         };
       } else {
         // Create new record
-        const page = await repo.createPage(databaseId, properties);
+        // New rows go to the table of the activity's own date's year.
+        const page = await repo.createPage(repo.databaseIdForProperties(properties), properties);
         return {
           ...item,
           created: true,

@@ -32,6 +32,9 @@ const VAULT_DIR = path.join(
 );
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
 const DATA_DIR = path.join(__dirname, "..", "data");
+const { col } = require("../src/config/tables");
+const { dataYear } = require("../src/utils/data-year");
+const DATA_YEAR = dataYear();
 const {
   bucketFor,
   isPersonal,
@@ -263,8 +266,8 @@ function transformGoal(record, highLevelGoalLookup, goalThemeLookup) {
       .map((id) => lookup[id])
       .filter(Boolean)
       .map((s) => `"[[${s}]]"`);
-  const highLevelGoalLinks = links(record["🏔️ 2026 High Level Goals"], highLevelGoalLookup);
-  const goalThemeLinks = links(record["🔗 2026 Goal Themes"], goalThemeLookup);
+  const highLevelGoalLinks = links(record[col("🏔️ High Level Goals", DATA_YEAR)], highLevelGoalLookup);
+  const goalThemeLinks = links(record[col("🔗 Goal Themes", DATA_YEAR)], goalThemeLookup);
 
   const lines = [
     "---",
@@ -305,7 +308,7 @@ function transformHighLevelGoal(record, goalLookup) {
   const title = titleOf(record);
   const slug = slugify(title);
 
-  const goalIds = record["🌄 2026 Goals"] || [];
+  const goalIds = record[col("🌄 Goals", DATA_YEAR)] || [];
   const goalLinks = goalIds
     .map((id) => goalLookup[id])
     .filter(Boolean)
@@ -366,7 +369,7 @@ function transformGoalTheme(record, goalLookup) {
   const title = titleOf(record);
   const slug = slugify(title);
 
-  const goalLinks = (record["🌄 2026 Goals"] || [])
+  const goalLinks = (record[col("🌄 Goals", DATA_YEAR)] || [])
     .map((id) => goalLookup[id])
     .filter(Boolean)
     .map((s) => `- [[${s}]]`);

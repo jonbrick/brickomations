@@ -24,8 +24,11 @@ const PLUMBING_KEYS = new Set([
   "_hash",
 ]);
 
-const WEEKS_RELATION = "⏰ 2026 Weeks";
-const MONTHS_RELATION = "🗓️ 2026 Months";
+const { col } = require("../src/config/tables");
+const { dataYear } = require("../src/utils/data-year");
+const DATA_YEAR = dataYear();
+const WEEKS_RELATION = col("⏰ Weeks", DATA_YEAR);
+const MONTHS_RELATION = col("🗓️ Months", DATA_YEAR);
 
 function strip(record) {
   if (!record || typeof record !== "object") return record;
@@ -77,6 +80,9 @@ const SUPPS_FIELDS = [
   "No Supps",
   "AM Skipped",
   "PM Skipped",
+  // 2027 on: what was taken, from the day's links (null on 2026 rows).
+  "AM Supplement List",
+  "PM Supplement List",
 ];
 
 function healthRowsForWeek(rows, fields, start, end) {

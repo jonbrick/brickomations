@@ -1,4 +1,4 @@
-// Pins the Linear project update → 📣 2026 Project Updates row shaping:
+// Pins the Linear project update → 📣 Project Updates row shaping:
 // absolute-date titles, health labels, and Linear upload images turned
 // into links (they can't render in Notion without a Linear session).
 
@@ -74,10 +74,10 @@ module.exports = {
     const NotionDatabase = require("../src/databases/NotionDatabase");
     const formatted = NotionDatabase.prototype._formatProperties.call(
       {},
-      { "💎 2026 Projects": { relation: [{ id: "abc" }] } }
+      { "💎 2027 Projects": { relation: [{ id: "abc" }] } }
     );
     assertEqual(
-      JSON.stringify(formatted["💎 2026 Projects"]),
+      JSON.stringify(formatted["💎 2027 Projects"]),
       JSON.stringify({ relation: [{ id: "abc" }] }),
       "relation"
     );

@@ -6,7 +6,6 @@
  */
 
 module.exports = {
-  database: process.env.ROCKS_DATABASE_ID,
 
   properties: {
     rock: { name: "Rock", type: "title", enabled: true },

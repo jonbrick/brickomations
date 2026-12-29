@@ -24,11 +24,13 @@ const { CALENDARS } = require("../src/config/unified-sources");
 const { delay } = require("../src/utils/async");
 const { createSpinner } = require("../src/utils/cli");
 const { markdownToBlocks } = require("../src/utils/notion-content");
+const tables = require("../src/config/tables");
 const {
   CREATE_TARGETS,
   planCreates,
   databaseTitle,
   assertCreateYear,
+  createYear,
 } = require("../src/utils/push-creates");
 
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
@@ -184,27 +186,31 @@ function buildPropertiesFromRecord(record, { pushDates = false } = {}) {
 const createTargets = new Map();
 
 /**
- * The database a section's creates go to. Events and Trips also pass the year
- * guard: the database title is read once and must name the 2026 table.
- * Read-only, so it runs in --dry-run too. Cached per section, failures included.
+ * The database a staged create goes to: its section's table for the year of
+ * the row's date (current year when undated). Events and Trips also pass the
+ * year guard: the database title is read once and must name that year.
+ * Read-only, so it runs in --dry-run too. Cached per section and year,
+ * failures included.
  */
-async function resolveCreateTarget(configKey, label) {
-  if (!createTargets.has(configKey)) {
+async function resolveCreateTarget(configKey, label, record) {
+  const target = CREATE_TARGETS[configKey];
+  if (!target) throw new Error(`creates not supported for ${label}`);
+  const year = createYear(record, configKey);
+  const cacheKey = `${configKey}:${year}`;
+  if (!createTargets.has(cacheKey)) {
     createTargets.set(
-      configKey,
+      cacheKey,
       (async () => {
-        const target = CREATE_TARGETS[configKey];
-        const databaseId = target && process.env[target.envVar];
-        if (!databaseId) throw new Error(`${target ? target.envVar : configKey} is required to create ${label}`);
-        if (!target.yearGuard) return { databaseId, title: label };
+        const databaseId = tables.tableId(target.tableKey, year);
+        if (!target.yearGuard) return { databaseId, title: `${year} ${label}` };
         const database = await db.client.databases.retrieve({ database_id: databaseId });
         const title = databaseTitle(database);
-        assertCreateYear(title, label);
+        assertCreateYear(title, label, year);
         return { databaseId, title };
       })()
     );
   }
-  return createTargets.get(configKey);
+  return createTargets.get(cacheKey);
 }
 
 /** " (2026-12-30 → 2027-01-02, 🌱 Personal)" for the dry-run line. */
@@ -274,7 +280,7 @@ async function pushRecords(records, label, spinner, configKey = null) {
       }
       let target;
       try {
-        target = await resolveCreateTarget(configKey, label);
+        target = await resolveCreateTarget(configKey, label, record);
       } catch (error) {
         results.errors++;
         console.log(`  ✗ Not creating ${name}: ${error.message}`);

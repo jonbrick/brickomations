@@ -1,5 +1,5 @@
-// Upserts pulled Linear issues directly into the shared Notion 2026 Tasks
-// database (Linear → Notion → local: Notion is the one holistic layer; the
+// Upserts pulled Linear issues directly into each year's Notion Tasks
+// table (Linear → Notion → local: Notion is the one holistic layer; the
 // phone reads it natively with no MCP/API call). No separate mirror DB.
 //
 // Field ownership — the sync owns columns, not rows:
@@ -30,10 +30,18 @@
 //     get Status 🫥 Gone — unless already settled (🟢 Done / 🛑 Canceled
 //     rows aging out of the pull window stay as they are). Rows are never
 //     deleted — retiring one is a manual [DELETE] pass.
+//   - Years: every year's Tasks table is read, and
+//     helpers/linear-year-plan.js decides where each issue is written. A
+//     current-year row is always the one updated; an open issue with only an
+//     older row gets a current-year row, and the older row is marked 🫥 Gone
+//     after that create succeeds; finished issues stay in their year; a
+//     finished issue with no row goes to its completed/canceled year.
 //   - Read-only sync: no write-back to Linear, ever.
 
 const NotionDatabase = require("../databases/NotionDatabase");
 const config = require("../config");
+const tables = require("../config/tables");
+const { planLinearYears } = require("./helpers/linear-year-plan");
 const { delay } = require("../utils/async");
 const {
   markdownToBlocks,
@@ -139,119 +147,153 @@ function changedFields(db, page, values) {
 }
 
 /**
+ * Every year's Tasks rows that carry a Linear ID: {year → Map(Linear ID →
+ * {pageId, status, page})}. Two rows for one ticket in the same year is an
+ * error (it can't pick one to update).
+ */
+async function loadRowsByYear(db) {
+  const rowsByYear = {};
+  for (const { year, id } of tables.tableIdsAllYears("tasks")) {
+    const map = new Map();
+    for (const page of await db.queryDatabaseAll(id)) {
+      const linearId = db.extractProperty(page, "Linear ID");
+      if (!linearId) continue;
+      if (map.has(linearId)) {
+        throw new Error(`${year} Tasks has two rows for ${linearId} — remove one, then rerun`);
+      }
+      map.set(linearId, { pageId: page.id, status: db.extractProperty(page, "Status") || "", page });
+    }
+    rowsByYear[year] = map;
+  }
+  return rowsByYear;
+}
+
+/**
  * @param {Array} tasks - Task records from pull-linear's toTaskRecord
  * @param {{dryRun?: boolean}} [opts] - dryRun reads Notion and reports the
  *   plan (counts + actions) without writing a thing.
- * @returns {Promise<{created: number, updated: number, gone: number, unchanged: number, actions: string[]}>}
+ * @returns {Promise<{created: number, updated: number, gone: number, retired: number, unchanged: number, actions: string[], retiredRows: Array}>}
  */
 async function syncLinearTasks(tasks, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
-  const databaseId = config.notion.databases[CONFIG_KEY];
-  if (!databaseId) {
-    throw new Error(
-      "TASKS_DATABASE_ID is required (Notion database ID of 2026 Tasks)"
-    );
-  }
-
   const db = new NotionDatabase();
   const backoffMs = config.sources.rateLimits.notion.backoffMs;
+  const currentYear = tables.currentYear();
 
-  const existingPages = await db.queryDatabaseAll(databaseId);
-  const pagesByLinearId = new Map();
-  for (const page of existingPages) {
-    const linearId = db.extractProperty(page, "Linear ID");
-    if (linearId) pagesByLinearId.set(linearId, page);
-  }
+  const rowsByYear = await loadRowsByYear(db);
+  const byId = new Map(tasks.filter((t) => t.Identifier).map((t) => [t.Identifier, t]));
 
-  const counts = { created: 0, updated: 0, gone: 0, unchanged: 0, actions: [] };
-  const pulledIds = new Set();
+  const plan = planLinearYears({
+    items: [...byId.values()].map((t) => {
+      const settledAt = t["Completed At"] || t["Canceled At"] || "";
+      return {
+        id: t.Identifier,
+        settled: ["completed", "canceled"].includes(t["State Type"]),
+        settledDate: settledAt ? nyDateOf(settledAt) : null,
+      };
+    }),
+    rowsByYear,
+    currentYear,
+    finishedStatuses: SETTLED_STATUSES,
+    yearOf: tables.yearOf,
+  });
 
-  for (const task of tasks) {
-    if (!task.Identifier) continue;
-    pulledIds.add(task.Identifier);
+  const counts = {
+    created: 0,
+    updated: 0,
+    gone: 0,
+    retired: 0,
+    unchanged: 0,
+    actions: [],
+    retiredRows: [],
+    laterYearRows: plan.laterYearRows,
+  };
 
+  // Mark an older row Gone (after its replacement exists).
+  const retire = async (id, r, title, reason) => {
+    counts.actions.push(`✕ gone ${id} in ${r.year} (${r.status} → ${GONE_STATUS}; ${reason})`);
+    counts.retired++;
+    counts.retiredRows.push({ id, title, year: r.year, from: r.status, reason });
+    if (dryRun) return;
+    await db.updatePage(r.pageId, { Status: { status: { name: GONE_STATUS } } }, CONFIG_KEY);
+    await delay(backoffMs);
+  };
+
+  for (const w of plan.writes) {
+    const task = byId.get(w.id);
     const values = syncedValues(task);
     const bodyMarkdown = imagesToPlaceholders(task.Content, task.URL);
     const desiredBlocks = markdownToBlocks(bodyMarkdown);
     const desiredBody = normalizedBody(bodyMarkdown);
     const settled = SETTLED_STATUSES.has(values.Status);
-    const page = pagesByLinearId.get(task.Identifier);
 
-    if (!page) {
-      counts.actions.push(
-        `+ create ${task.Identifier} [${values.Status}] ${values.Task}`
-      );
+    if (w.op === "create") {
+      const carried = w.retire.length > 0 ? ` (carried over from ${w.retire.map((r) => r.year).join(", ")})` : "";
+      counts.actions.push(`+ create ${task.Identifier} in ${w.year} [${values.Status}] ${values.Task}${carried}`);
       counts.created++;
-      if (dryRun) continue;
-      const workCategory = CREATE_ONLY_WORK_CATEGORY_BY_TEAM[task.Team];
-      const created = await db.createPage(
-        databaseId,
-        {
-          ...toPayload(values),
-          Category: { select: { name: CREATE_ONLY_CATEGORY } },
-          ...(workCategory
-            ? { "WORK Category": { select: { name: workCategory } } }
-            : {}),
-        },
-        [],
-        CONFIG_KEY
-      );
-      // Body via replacePageContent, not createPage children — the create
-      // endpoint caps children at 100 blocks; replace appends in batches.
-      if (desiredBlocks.length > 0) {
+      if (!dryRun) {
+        const workCategory = CREATE_ONLY_WORK_CATEGORY_BY_TEAM[task.Team];
+        const created = await db.createPage(
+          tables.tableId("tasks", w.year),
+          {
+            ...toPayload(values),
+            Category: { select: { name: CREATE_ONLY_CATEGORY } },
+            ...(workCategory ? { "WORK Category": { select: { name: workCategory } } } : {}),
+          },
+          [],
+          CONFIG_KEY
+        );
+        // Body via replacePageContent, not createPage children — the create
+        // endpoint caps children at 100 blocks; replace appends in batches.
+        if (desiredBlocks.length > 0) {
+          await delay(backoffMs);
+          await db.replacePageContent(created.id, desiredBlocks);
+        }
         await delay(backoffMs);
-        await db.replacePageContent(created.id, desiredBlocks);
       }
+      // Only after the new row exists (a throw above skips this; the next
+      // run sees the new row and finishes the job).
+      for (const r of w.retire) await retire(task.Identifier, r, values.Task, `now in ${w.year}`);
+      continue;
+    }
+
+    const page = rowsByYear[w.year].get(w.id).page;
+    const propChanges = changedFields(db, page, values);
+    // Body compare costs one block-list read per row per run — paid for
+    // active rows only; a settled row's body was synced while it lived.
+    let bodyChanged = false;
+    if (!settled) {
+      const currentBody = blocksToMarkdown(await db.getPageBlocks(page.id)).trim();
       await delay(backoffMs);
+      bodyChanged =
+        canonicalizeLinksForCompare(currentBody) !== canonicalizeLinksForCompare(desiredBody);
+    }
+    if (propChanges.length === 0 && !bodyChanged) {
+      counts.unchanged++;
     } else {
-      const propChanges = changedFields(db, page, values);
-      // Body compare costs one block-list read per row per run — paid for
-      // active rows only; a settled row's body was synced while it lived.
-      let bodyChanged = false;
-      if (!settled) {
-        const currentBody = blocksToMarkdown(
-          await db.getPageBlocks(page.id)
-        ).trim();
-        await delay(backoffMs);
-        bodyChanged =
-          canonicalizeLinksForCompare(currentBody) !==
-          canonicalizeLinksForCompare(desiredBody);
-      }
-      if (propChanges.length === 0 && !bodyChanged) {
-        counts.unchanged++;
-        continue;
-      }
       const changes = [...propChanges];
       if (bodyChanged) changes.push("Body: rewritten from Linear");
-      counts.actions.push(
-        `~ update ${task.Identifier} (${changes.join("; ")})`
-      );
+      counts.actions.push(`~ update ${task.Identifier} in ${w.year} (${changes.join("; ")})`);
       counts.updated++;
-      if (dryRun) continue;
-      if (propChanges.length > 0) {
-        await db.updatePage(page.id, toPayload(values), CONFIG_KEY);
-        await delay(backoffMs);
-      }
-      if (bodyChanged) {
-        await db.replacePageContent(page.id, desiredBlocks);
-        await delay(backoffMs);
+      if (!dryRun) {
+        if (propChanges.length > 0) {
+          await db.updatePage(page.id, toPayload(values), CONFIG_KEY);
+          await delay(backoffMs);
+        }
+        if (bodyChanged) {
+          await db.replacePageContent(page.id, desiredBlocks);
+          await delay(backoffMs);
+        }
       }
     }
+    for (const r of w.retire) await retire(task.Identifier, r, values.Task, `already in ${w.year}`);
   }
 
-  for (const [linearId, page] of pagesByLinearId) {
-    if (pulledIds.has(linearId)) continue;
-    if (SETTLED_STATUSES.has(db.extractProperty(page, "Status"))) continue;
-    counts.actions.push(
-      `✕ gone ${linearId} (${db.extractProperty(page, "Status")} → ${GONE_STATUS})`
-    );
+  for (const g of plan.gone) {
+    counts.actions.push(`✕ gone ${g.id} in ${g.year} (${g.status} → ${GONE_STATUS}; not in the pull)`);
     counts.gone++;
     if (dryRun) continue;
-    await db.updatePage(
-      page.id,
-      { Status: { status: { name: GONE_STATUS } } },
-      CONFIG_KEY
-    );
+    await db.updatePage(g.pageId, { Status: { status: { name: GONE_STATUS } } }, CONFIG_KEY);
     await delay(backoffMs);
   }
 

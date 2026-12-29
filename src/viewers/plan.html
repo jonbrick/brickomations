@@ -428,6 +428,8 @@
       }
 
       function transformData(plan, life) {
+        // Column names carry the year plan.json was pulled for ("⏰ 2027 Weeks").
+        const Y = (plan._meta && plan._meta.year) || new Date().getFullYear();
         // Build week lookup: _notionId → normalized week
         const weeks = plan.weeks.map((w) => ({
           _notionId: w._notionId,
@@ -450,11 +452,11 @@
         // Months
         const months = plan.months.map((m) => {
           const monthNum = parseInt((m.Month || "").split(".")[0], 10);
-          const weekIds = (m["⏰ 2026 Weeks"] || []).filter((id) => weekById[id]);
+          const weekIds = (m[`⏰ ${Y} Weeks`] || []).filter((id) => weekById[id]);
 
           // Resolve plan relations
-          const ppId = (m["🌱 2026 Personal Plan Months"] || [])[0];
-          const wpId = (m["💼 2026 Work Plan Months"] || [])[0];
+          const ppId = (m[`🌱 ${Y} Personal Plan Months`] || [])[0];
+          const wpId = (m[`💼 ${Y} Work Plan Months`] || [])[0];
           const pp = ppId ? personalPlanById[ppId] : null;
           const wp = wpId ? workPlanById[wpId] : null;
 
@@ -491,7 +493,7 @@
             return name && !name.match(/^Empty\s*\(/);
           })
           .map((r) => {
-            const weekId = (r["⏰ 2026 Weeks"] || [])[0];
+            const weekId = (r[`⏰ ${Y} Weeks`] || [])[0];
             return {
               id: r._notionId,
               name: (r.Rock || "").replace(/^\d+\.\s*/, "").trim(),

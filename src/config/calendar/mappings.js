@@ -229,7 +229,7 @@ function deriveSummarySource(groupId, group) {
       required: false,
       sourceType: group.sourceType,
       isNotionSource: true,
-      databaseId: process.env[group.databaseIdEnvVar],
+      tableKey: group.tableKey,
     };
   }
 
@@ -337,7 +337,9 @@ function getAvailableSummarySources(sourceType = "personal") {
     .filter(([_, config]) => {
       // Tasks is a special case (Notion database, not calendar)
       if (config.isNotionSource) {
-        return !!config.databaseId;
+        // Each year's table comes from the Notion tables file; a table no
+        // year lists throws instead of quietly dropping the source.
+        return require("../tables").tableIdsAllYears(config.tableKey).length > 0;
       }
 
       // Check if all required calendars have env vars set
