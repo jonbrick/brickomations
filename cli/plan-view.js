@@ -17,6 +17,7 @@
 const fs = require("fs");
 const path = require("path");
 const { buildBundle } = require("./plan-bundle");
+const yearData = require("../src/utils/year-data");
 const { portfolioLines } = require("./render-portfolio");
 const { sideTypeLines, typeTag } = require("./render-events-trips");
 
@@ -435,15 +436,17 @@ function render(b) {
 }
 
 function main() {
-  const wk = Number.parseInt(process.argv[2], 10);
+  const args = yearData.withoutYearFlag(process.argv);
+  const wk = Number.parseInt(args[2], 10);
   if (!Number.isInteger(wk) || wk < 1 || wk > 53) {
     process.stderr.write(
-      `usage: yarn plan:view <wk>  (wk must be an integer 1..53, got ${JSON.stringify(process.argv[2])})\n`
+      `usage: yarn plan:view <wk> [--year=YYYY]  (wk must be an integer 1..53, got ${JSON.stringify(args[2])})\n`
     );
     process.exit(1);
   }
   try {
-    const bundle = buildBundle(wk);
+    // The bundle carries its year; the staged file name stays bundle-<wk>.json.
+    const bundle = buildBundle(wk, yearData.yearArg());
     // Human-readable render → stdout (Jon copies this into chat).
     process.stdout.write(render(bundle));
     // Full structured bundle → staged file for the skill's write phase.

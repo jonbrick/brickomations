@@ -43,7 +43,8 @@ const {
   numberItems,
 } = require("../src/workflows/reset-today");
 
-const DATA_DIR = path.join(__dirname, "..", "data");
+const yearData = require("../src/utils/year-data");
+const DATA_DIR = yearData.dataDir();
 const RESET_DIR = path.join(__dirname, "..", "local", "reset");
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -83,8 +84,9 @@ async function main() {
   const today = argValue("today") || todayString();
   const window = resetWindow(today, argValue("from"));
 
-  const life = readData("life.json");
-  const plan = readData("plan.json");
+  // The window can cross Sun 2027-01-03: read every year it touches.
+  const life = yearData.loadRange("life.json", window.start, window.end);
+  const plan = yearData.loadRange("plan.json", window.start, window.end);
   const calendarData = readData("calendar.json");
   const collected = readData("collected.json");
 
@@ -102,7 +104,7 @@ async function main() {
   );
 
   console.log(`\n🔄 Reset — ${dayLabel(window.start)} → ${dayLabel(window.end)} (today ${dayLabel(today)})`);
-  console.log(`   tasks pulled ${life._meta?.pulledAt || "?"}`);
+  for (const y of life._years) console.log(`   ${y} tasks pulled ${life._meta[y]?.pulledAt || "?"}`);
 
   console.log(`\nOPEN TASKS (${tasks.length})`);
   if (tasks.length === 0) console.log("  none");

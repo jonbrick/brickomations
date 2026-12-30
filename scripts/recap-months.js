@@ -1,22 +1,23 @@
 // Lists months needing reflection work for a given type (personal or work)
-// Usage: node scripts/recap-months.js personal
-//        node scripts/recap-months.js work
+// Usage: node scripts/recap-months.js personal [--year=YYYY]
+//        node scripts/recap-months.js work [--year=YYYY]
+// The year defaults to the year of today's week; its files are data/<year>/.
+// December 2026's recap after Sun 2027-01-03: node scripts/recap-months.js personal --year=2026
 //
 // A month that hasn't closed yet is flagged "still in month" — a recap run today
 // is a partial read that gets revisited once the month closes. Months that
 // haven't started are hidden (nothing to recap yet). Mirrors retro-weeks.js.
 
-const type = process.argv[2];
+const yearData = require("../src/utils/year-data");
+const type = yearData.withoutYearFlag(process.argv)[2];
 if (!type || !["personal", "work"].includes(type)) {
-  console.error("Usage: node scripts/recap-months.js <personal|work>");
+  console.error("Usage: node scripts/recap-months.js <personal|work> [--year=YYYY]");
   process.exit(1);
 }
 
-const summaries = require("../data/summaries.json");
-const plan = require("../data/plan.json");
-const { col, currentYear } = require("../src/config/tables");
-// Column names carry the year plan.json was pulled for.
-const MONTHS_RELATION = col("🗓️ Months", plan._meta?.year || currentYear());
+const YEAR = yearData.yearArg(process.argv);
+const summaries = yearData.load("summaries.json", { year: YEAR });
+const plan = yearData.load("plan.json", { year: YEAR });
 const isPersonal = type === "personal";
 const recaps = isPersonal
   ? summaries.personalMonthlyRecap || []
@@ -56,7 +57,8 @@ const aggFields = isPersonal
       "Whiteboarding Task Details",
     ];
 
-const now = new Date();
+// Today honours BRICK_TODAY (dry runs), like src/config/tables.js.
+const now = require("../src/config/tables").today();
 const today = [
   now.getFullYear(),
   String(now.getMonth() + 1).padStart(2, "0"),
@@ -70,28 +72,12 @@ function weekday(dateStr) {
   });
 }
 
-// Month records carry no dates — only "10. Oct" titles — so the year comes from
-// the weeks related to the month (plan.json weeks → 🗓️ 2026 Months relation).
-// Falls back to today's year (previous year when the month is still ahead of us)
-// if no week links to the month yet.
-const weeks = plan.weeks || [];
-function monthRange(monthIds, monthNum) {
-  let year = null;
-  const related = weeks.filter((w) =>
-    (w[MONTHS_RELATION] || []).some((id) => monthIds.includes(id))
-  );
-  const sameMonth = related.find(
-    (w) => Number((w["Date Range (SET)"] || "").slice(5, 7)) === monthNum
-  );
-  const anchor = sameMonth || related[0];
-  if (anchor) {
-    const d = anchor["Date Range (SET) End"] || anchor["Date Range (SET)"] || "";
-    if (/^\d{4}-/.test(d)) year = Number(d.slice(0, 4));
-  }
-  if (year === null) {
-    year = now.getFullYear();
-    if (monthNum > now.getMonth() + 1) year -= 1;
-  }
+// Month records carry no dates — only "10. Oct" titles. Each year has its own
+// file, so a month's year is the file's year. (The old guess read the year off
+// the related weeks' end dates, which put "12. Dec" in 2027 — Week 53 ends
+// Sat 2027-01-02 — and hid December as a future month.)
+function monthRange(monthNum) {
+  const year = YEAR;
   const mm = String(monthNum).padStart(2, "0");
   const lastDay = new Date(year, monthNum, 0).getDate();
   return { start: `${year}-${mm}-01`, end: `${year}-${mm}-${lastDay}` };
@@ -102,7 +88,7 @@ for (const r of recaps) {
   const title = r["Month Recap"] || "";
   const monthMatch = title.match(/^(\d{1,2})\./);
   const monthNum = monthMatch ? Number(monthMatch[1]) : null;
-  const range = monthNum ? monthRange(r[MONTHS_RELATION] || [], monthNum) : null;
+  const range = monthNum ? monthRange(monthNum) : null;
   const future = !!range && range.start > today;
   const inMonth = !!range && !future && today <= range.end;
   const aiRecap = (r["AI Recap"] || "").trim();
@@ -147,7 +133,7 @@ const needsWork = open
   .sort((a, b) => a.monthNum - b.monthNum || a.title.localeCompare(b.title));
 const hidden = open.length - needsWork.length;
 
-console.log("Months needing recap work:");
+console.log(`${YEAR} months needing recap work:`);
 for (const r of needsWork) {
   const ai = r.aiRecap ? "✓" : "◯";
   const my = r.myRecap ? "✓" : "◯";

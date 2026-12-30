@@ -28,8 +28,8 @@ Personal data pipeline that automatically collects data from external sources (G
 ┌─────────────────────────────────────────────────────────────────┐
 │                    LOCAL DATA (data/*.json)                      │
 │                                                                 │
-│   plan.json · collected.json · summaries.json · calendar.json   │
-│   nyc.json · retro.json · life.json · journal.json              │
+│   <year>/ plan.json · summaries.json · retro.json · life.json   │
+│   collected.json · calendar.json · nyc.json · journal.json      │
 │                                                                 │
 │   Claude Code reads these directly — no API calls needed        │
 └─────────────────────────────────────────────────────────────────┘
@@ -180,14 +180,16 @@ Most features can be added by editing this config file alone.
 
 | File | Contents | Scope |
 |------|----------|-------|
-| `data/plan.json` | Weeks, Months, Rocks, Events, Trips | All |
+| `data/<year>/plan.json` | Weeks, Months, Rocks, Events, Trips | All |
 | `data/collected.json` | Oura, Strava, GitHub, Steam, Withings | All (30-day rolling refresh) |
-| `data/summaries.json` | Weekly summaries, Monthly recaps | All |
+| `data/<year>/summaries.json` | Weekly summaries, Monthly recaps | All |
 | `data/calendar.json` | All Google Calendar events | All (30-day rolling refresh) |
 | `data/nyc.json` | Museums, Restaurants, Tattoos, Venues | All |
-| `data/retro.json` | Personal & Work Week Retros | All |
-| `data/life.json` | Goals, High Level Goals, Goal Themes, Relationships, Tasks, Habits, Monthly Plans, Personal Projects | All |
+| `data/<year>/retro.json` | Personal & Work Week Retros | All |
+| `data/<year>/life.json` | Goals, High Level Goals, Goal Themes, Relationships, Tasks, Habits, Monthly Plans, Personal Projects | All |
 | `data/journal.json` | 5 Minute Journal entries | 2026 |
+
+`<year>` folders: `data/2026/`, `data/2027/`, one per year, never both years in one file. Scripts read the year of today's week (weeks run Sun–Sat and belong to the year their Thursday is in) unless given `--year=YYYY`; nothing falls back to another year. Through the end of Week 4 of a new year, `yarn pull` also refreshes the previous year. The other files stay at the `data/` root.
 
 ## Documentation Structure
 

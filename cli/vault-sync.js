@@ -2,10 +2,15 @@
 
 /**
  * Vault Sync CLI
- * Syncs personal planning data from data/*.json to markdown mirrors:
- *   retros / goals / high-level-goals / goal-themes → the Brickocampus vault's personal/
- *   personal projects       → <brickography>/projects/<todo|doing|done>/
+ * Syncs personal planning data from data/<year>/*.json to markdown mirrors,
+ * one folder per year, for every year that has a data/<year>/ folder:
+ *   retros / goals / high-level-goals / goal-themes
+ *                           → the Brickocampus vault's personal/<type>/<year>/
+ *   personal projects       → <brickography>/projects/<year>/<todo|doing|done>/
  * (brickography root = the folder the data/ symlink points into).
+ * A year only ever writes into its own folders, so 2027 can't overwrite
+ * 2026. Links between mirrors include the year folder. --prune works one year
+ * at a time and refuses a year whose files are missing or empty.
  * Zero AI tokens — pure JS transformation with hash-based diff detection.
  *
  * Usage:
@@ -17,6 +22,9 @@
  *                                        # that changed the slug)
  *   yarn vault-sync --prune --dry-run    # Report orphans without deleting
  *
+ * BRICK_VAULT_PERSONAL_DIR and BRICK_PROJECTS_DIR point the mirrors elsewhere
+ * (tests, dry runs).
+ *
  * @layer 0 - Local (Vault)
  */
 
@@ -24,17 +32,15 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const VAULT_DIR = path.join(
-  process.env.HOME,
-  "projects",
-  "brickocampus",
-  "personal"
-);
+const VAULT_DIR =
+  process.env.BRICK_VAULT_PERSONAL_DIR ||
+  path.join(process.env.HOME, "projects", "brickocampus", "personal");
+// Links are written from the vault root: personal/<type>/<year>/<slug>.
+const VAULT_LINK_ROOT = "personal";
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
-const DATA_DIR = path.join(__dirname, "..", "data");
-const { col } = require("../src/config/tables");
-const { dataYear } = require("../src/utils/data-year");
-const DATA_YEAR = dataYear();
+const yearData = require("../src/utils/year-data");
+const { relationIds } = yearData;
+const DATA_DIR = yearData.dataDir();
 const {
   bucketFor,
   isPersonal,
@@ -50,6 +56,21 @@ const {
  */
 function brickographyRoot() {
   return path.dirname(fs.realpathSync(DATA_DIR));
+}
+
+/** <brickography>/projects, or BRICK_PROJECTS_DIR. */
+function projectsRoot() {
+  return process.env.BRICK_PROJECTS_DIR || path.join(brickographyRoot(), "projects");
+}
+
+/** A mirror's folder for one year: personal/<type>/<year>/. */
+function mirrorDir(type, year) {
+  return path.join(VAULT_DIR, type, String(year));
+}
+
+/** A link to another mirror file, with its year folder. */
+function mirrorLink(type, year, slug) {
+  return `${VAULT_LINK_ROOT}/${type}/${year}/${slug}|${slug}`;
 }
 
 // --- Helpers ---
@@ -196,10 +217,10 @@ function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-function readJsonSafe(filename) {
-  const filePath = path.join(DATA_DIR, filename);
-  if (!fs.existsSync(filePath)) return null;
-  return JSON.parse(readFileSyncRetry(filePath, "utf8"));
+/** One year's file, or null when that year has none. */
+function readYearSafe(filename, year) {
+  if (!yearData.exists(filename, year)) return null;
+  return yearData.load(filename, { year });
 }
 
 // --- Transformers ---
@@ -266,8 +287,8 @@ function transformGoal(record, highLevelGoalLookup, goalThemeLookup) {
       .map((id) => lookup[id])
       .filter(Boolean)
       .map((s) => `"[[${s}]]"`);
-  const highLevelGoalLinks = links(record[col("🏔️ High Level Goals", DATA_YEAR)], highLevelGoalLookup);
-  const goalThemeLinks = links(record[col("🔗 Goal Themes", DATA_YEAR)], goalThemeLookup);
+  const highLevelGoalLinks = links(relationIds(record, "🏔️ High Level Goals"), highLevelGoalLookup);
+  const goalThemeLinks = links(relationIds(record, "🔗 Goal Themes"), goalThemeLookup);
 
   const lines = [
     "---",
@@ -308,7 +329,7 @@ function transformHighLevelGoal(record, goalLookup) {
   const title = titleOf(record);
   const slug = slugify(title);
 
-  const goalIds = record[col("🌄 Goals", DATA_YEAR)] || [];
+  const goalIds = relationIds(record, "🌄 Goals");
   const goalLinks = goalIds
     .map((id) => goalLookup[id])
     .filter(Boolean)
@@ -340,8 +361,8 @@ function transformHighLevelGoal(record, goalLookup) {
 
 // --- Sync functions ---
 
-function syncRetros(records) {
-  const dir = path.join(VAULT_DIR, "retros");
+function syncRetros(records, year) {
+  const dir = mirrorDir("retros", year);
   ensureDir(dir);
   const results = { written: 0, skipped: 0, errors: [] };
 
@@ -369,7 +390,7 @@ function transformGoalTheme(record, goalLookup) {
   const title = titleOf(record);
   const slug = slugify(title);
 
-  const goalLinks = (record[col("🌄 Goals", DATA_YEAR)] || [])
+  const goalLinks = relationIds(record, "🌄 Goals")
     .map((id) => goalLookup[id])
     .filter(Boolean)
     .map((s) => `- [[${s}]]`);
@@ -388,15 +409,15 @@ function transformGoalTheme(record, goalLookup) {
   return { slug, markdown };
 }
 
-function syncGoals(goals, highLevelGoals, goalThemes) {
-  const dir = path.join(VAULT_DIR, "goals");
+function syncGoals(goals, highLevelGoals, goalThemes, year) {
+  const dir = mirrorDir("goals", year);
   ensureDir(dir);
   const results = { written: 0, skipped: 0, errors: [] };
 
-  const slugLookup = (records) =>
-    Object.fromEntries(records.map((r) => [r._notionId, slugify(titleOf(r))]));
-  const highLevelGoalLookup = slugLookup(highLevelGoals);
-  const goalThemeLookup = slugLookup(goalThemes);
+  const slugLookup = (records, type) =>
+    Object.fromEntries(records.map((r) => [r._notionId, mirrorLink(type, year, slugify(titleOf(r)))]));
+  const highLevelGoalLookup = slugLookup(highLevelGoals, "high-level-goals");
+  const goalThemeLookup = slugLookup(goalThemes, "goal-themes");
 
   const seenSlugs = new Set();
   for (const record of goals) {
@@ -427,14 +448,14 @@ function syncGoals(goals, highLevelGoals, goalThemes) {
 
 // High Level Goals and Goal Themes mirror the same way: one file per row,
 // goals listed from the row's back-relation.
-function syncGoalParents(records, goals, folder, transform) {
-  const dir = path.join(VAULT_DIR, folder);
+function syncGoalParents(records, goals, folder, transform, year) {
+  const dir = mirrorDir(folder, year);
   ensureDir(dir);
   const results = { written: 0, skipped: 0, errors: [] };
 
   const goalLookup = {};
   for (const goal of goals) {
-    goalLookup[goal._notionId] = slugify(titleOf(goal));
+    goalLookup[goal._notionId] = mirrorLink("goals", year, slugify(titleOf(goal)));
   }
 
   for (const record of records) {
@@ -454,17 +475,19 @@ function syncGoalParents(records, goals, folder, transform) {
   return results;
 }
 
-function syncPersonalProjects(projects, goals, { dryRun = false } = {}) {
+function syncPersonalProjects(projects, goals, { dryRun = false, year } = {}) {
   const results = { written: 0, skipped: 0, moved: 0, warnings: [], errors: [], dir: "" };
 
   let root;
   try {
-    root = brickographyRoot();
+    root = projectsRoot();
   } catch (err) {
     results.errors.push(`cannot resolve brickography root from data/: ${err.message}`);
     return results;
   }
-  const dir = path.join(root, "projects");
+  // One folder per year: projects/<year>/<bucket>/.
+  if (!Number.isInteger(year)) throw new Error("syncPersonalProjects needs a year");
+  const dir = path.join(root, String(year));
   results.dir = dir.replace(process.env.HOME, "~");
   ensureDir(dir);
 
@@ -586,12 +609,35 @@ function syncPersonalProjects(projects, goals, { dryRun = false } = {}) {
 // --- Prune ---
 
 /**
- * Delete vault files whose notion_id is not in the canonical record set
- * (deleted in Notion / retro status reverted from Done) OR whose slug doesn't
- * match the expected slug for that record's current title (stale rename).
- * Files without a notion_id frontmatter (manual notes) are left untouched.
+ * Delete one year's mirror files whose notion_id is not in that year's
+ * records (deleted in Notion / retro status reverted from Done) OR whose
+ * slug doesn't match the expected slug for that record's current title
+ * (stale rename). Looks only inside <type>/<year>/ and projects/<year>/ —
+ * never another year's folder or the old flat folders. Files without a
+ * notion_id frontmatter (manual notes) are left untouched.
+ *
+ * Refuses (prunes nothing for that year) when the year's retro.json or
+ * life.json is missing or empty: an empty file would make every mirror look
+ * orphaned.
  */
-function pruneOrphans({ retroData, lifeData, dryRun }) {
+function pruneYearRefusal(retroData, lifeData) {
+  if (!retroData) return "retro.json is missing";
+  if (!lifeData) return "life.json is missing";
+  const hasRows = (data) =>
+    Object.entries(data).some(([k, v]) => k !== "_meta" && Array.isArray(v) && v.length > 0);
+  if (!hasRows(retroData)) return "retro.json is empty";
+  if (!hasRows(lifeData)) return "life.json is empty";
+  return null;
+}
+
+function pruneOrphans({ retroData, lifeData, dryRun, year }) {
+  const results = { pruned: [], unmanaged: 0, kept: 0, refused: null };
+  const refusal = pruneYearRefusal(retroData, lifeData);
+  if (refusal) {
+    results.refused = `${year}: ${refusal} — nothing pruned for ${year}`;
+    return results;
+  }
+
   const expected = {
     goals: new Map(
       (lifeData?.goals || []).map((g) => [
@@ -618,10 +664,8 @@ function pruneOrphans({ retroData, lifeData, dryRun }) {
     ),
   };
 
-  const results = { pruned: [], unmanaged: 0, kept: 0 };
-
   for (const type of Object.keys(expected)) {
-    const dir = path.join(VAULT_DIR, type);
+    const dir = mirrorDir(type, year);
     if (!fs.existsSync(dir)) continue;
 
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
@@ -642,10 +686,10 @@ function pruneOrphans({ retroData, lifeData, dryRun }) {
       const expectedSlug = expected[type].get(notionId);
 
       if (expectedSlug === undefined) {
-        results.pruned.push({ type, file, notionId, reason: "deleted" });
+        results.pruned.push({ type: `${type}/${year}`, file, notionId, reason: "deleted" });
         if (!dryRun) fs.unlinkSync(fullPath);
       } else if (expectedSlug !== fileSlug) {
-        results.pruned.push({ type, file, notionId, reason: "renamed" });
+        results.pruned.push({ type: `${type}/${year}`, file, notionId, reason: "renamed" });
         if (!dryRun) fs.unlinkSync(fullPath);
       } else {
         results.kept++;
@@ -653,13 +697,14 @@ function pruneOrphans({ retroData, lifeData, dryRun }) {
     }
   }
 
-  // Personal-project mirrors live outside the vault; prune by notion_id too.
+  // Personal-project mirrors live outside the vault; prune by notion_id too,
+  // inside this year's projects/<year>/ only.
   const personalIds = new Set(
     (lifeData?.personalProjects || []).filter(isPersonal).map((p) => normalizeNotionId(p._notionId))
   );
   let projectsDir = null;
   try {
-    projectsDir = path.join(brickographyRoot(), "projects");
+    projectsDir = path.join(projectsRoot(), String(year));
   } catch {
     projectsDir = null;
   }
@@ -675,7 +720,7 @@ function pruneOrphans({ retroData, lifeData, dryRun }) {
           continue;
         }
         if (!personalIds.has(normalizeNotionId(match[1]))) {
-          results.pruned.push({ type: `projects/${bucket}`, file, notionId: match[1], reason: "deleted" });
+          results.pruned.push({ type: `projects/${year}/${bucket}`, file, notionId: match[1], reason: "deleted" });
           if (!dryRun) fs.unlinkSync(fullPath);
         } else {
           results.kept++;
@@ -696,66 +741,72 @@ async function main() {
 
   console.log("Vault Sync — syncing personal data to Brickocampus...\n");
 
-  const retroData = readJsonSafe("retro.json");
-  const lifeData = readJsonSafe("life.json");
-
-  if (!retroData && !lifeData) {
-    console.log("No data files found. Run yarn pull first.");
+  // Every year that has a data/<year>/ folder, each into its own folders.
+  const years = yearData.yearsOnDisk();
+  if (years.length === 0) {
+    console.log("No data/<year>/ folders found. Run yarn pull first.");
     process.exit(1);
   }
 
   const allResults = [];
+  const perYear = [];
 
-  if (retroData?.personalWeekly) {
-    const results = syncRetros(retroData.personalWeekly);
-    allResults.push({ name: "Retros", ...results });
-    console.log(
-      `Retros: ${results.written} written, ${results.skipped} unchanged` +
-        (results.errors.length ? `, ${results.errors.length} errors` : "")
-    );
-  }
+  for (const year of years) {
+    const retroData = readYearSafe("retro.json", year);
+    const lifeData = readYearSafe("life.json", year);
+    perYear.push({ year, retroData, lifeData });
+    console.log(`${year}:`);
+    if (!retroData && !lifeData) {
+      console.log(`  no retro.json or life.json in data/${year}/ — skipped`);
+      continue;
+    }
 
-  if (lifeData?.goals && lifeData?.highLevelGoals) {
-    const goalThemes = lifeData.goalThemes || [];
-    const goalResults = syncGoals(lifeData.goals, lifeData.highLevelGoals, goalThemes);
-    allResults.push({ name: "Goals", ...goalResults });
-    console.log(
-      `Goals: ${goalResults.written} written, ${goalResults.skipped} unchanged` +
-        (goalResults.errors.length
-          ? `, ${goalResults.errors.length} errors`
-          : "")
-    );
-
-    const parents = [
-      ["High Level Goals", lifeData.highLevelGoals, "high-level-goals", transformHighLevelGoal],
-      ["Goal Themes", goalThemes, "goal-themes", transformGoalTheme],
-    ];
-    for (const [name, records, folder, transform] of parents) {
-      const r = syncGoalParents(records, lifeData.goals, folder, transform);
-      allResults.push({ name, ...r });
+    if (retroData?.personalWeekly) {
+      const results = syncRetros(retroData.personalWeekly, year);
+      allResults.push({ name: `${year} Retros`, ...results });
       console.log(
-        `${name}: ${r.written} written, ${r.skipped} unchanged` +
-          (r.errors.length ? `, ${r.errors.length} errors` : "")
+        `  Retros: ${results.written} written, ${results.skipped} unchanged` +
+          (results.errors.length ? `, ${results.errors.length} errors` : "")
       );
     }
-  }
 
-  if (lifeData?.personalProjects) {
-    if (DRY_RUN) console.log("Personal Projects (dry-run):");
-    const r = syncPersonalProjects(
-      lifeData.personalProjects,
-      lifeData.goals || [],
-      { dryRun: DRY_RUN }
-    );
-    allResults.push({ name: "Personal Projects", ...r });
-    const verb = DRY_RUN ? "would update" : "written";
-    console.log(
-      `Personal Projects → ${r.dir || "?"}: ${r.written} ${verb}, ${r.skipped} unchanged, ${r.moved} moved` +
-        (r.warnings.length ? `, ${r.warnings.length} warnings` : "") +
-        (r.errors.length ? `, ${r.errors.length} errors` : "")
-    );
-    if (r.warnings.length > 0) {
-      for (const w of r.warnings) console.log(`  ⚠ ${w}`);
+    if (lifeData?.goals && lifeData?.highLevelGoals) {
+      const goalThemes = lifeData.goalThemes || [];
+      const goalResults = syncGoals(lifeData.goals, lifeData.highLevelGoals, goalThemes, year);
+      allResults.push({ name: `${year} Goals`, ...goalResults });
+      console.log(
+        `  Goals: ${goalResults.written} written, ${goalResults.skipped} unchanged` +
+          (goalResults.errors.length ? `, ${goalResults.errors.length} errors` : "")
+      );
+
+      const parents = [
+        ["High Level Goals", lifeData.highLevelGoals, "high-level-goals", transformHighLevelGoal],
+        ["Goal Themes", goalThemes, "goal-themes", transformGoalTheme],
+      ];
+      for (const [name, records, folder, transform] of parents) {
+        const r = syncGoalParents(records, lifeData.goals, folder, transform, year);
+        allResults.push({ name: `${year} ${name}`, ...r });
+        console.log(
+          `  ${name}: ${r.written} written, ${r.skipped} unchanged` +
+            (r.errors.length ? `, ${r.errors.length} errors` : "")
+        );
+      }
+    }
+
+    if (lifeData?.personalProjects) {
+      if (DRY_RUN) console.log("  Personal Projects (dry-run):");
+      const r = syncPersonalProjects(lifeData.personalProjects, lifeData.goals || [], {
+        dryRun: DRY_RUN,
+        year,
+      });
+      allResults.push({ name: `${year} Personal Projects`, ...r });
+      const verb = DRY_RUN ? "would update" : "written";
+      console.log(
+        `  Personal Projects → ${r.dir || "?"}: ${r.written} ${verb}, ${r.skipped} unchanged, ${r.moved} moved` +
+          (r.warnings.length ? `, ${r.warnings.length} warnings` : "") +
+          (r.errors.length ? `, ${r.errors.length} errors` : "")
+      );
+      for (const w of r.warnings) console.log(`    ⚠ ${w}`);
     }
   }
 
@@ -775,20 +826,23 @@ async function main() {
 
   if (PRUNE) {
     console.log(DRY_RUN ? "\nPrune (dry-run):" : "\nPrune:");
-    const pruneResults = pruneOrphans({ retroData, lifeData, dryRun: DRY_RUN });
-
-    if (pruneResults.pruned.length === 0) {
-      console.log("  No orphans found");
-    } else {
+    for (const { year, retroData, lifeData } of perYear) {
+      const pruneResults = pruneOrphans({ retroData, lifeData, dryRun: DRY_RUN, year });
+      if (pruneResults.refused) {
+        console.log(`  ⊘ ${pruneResults.refused}`);
+        continue;
+      }
+      if (pruneResults.pruned.length === 0) {
+        console.log(`  ${year}: no orphans found`);
+        continue;
+      }
       for (const o of pruneResults.pruned) {
         const verb = DRY_RUN ? "would delete" : "deleted";
-        console.log(
-          `  ${verb}: ${o.type}/${o.file} [${o.reason}] (notion_id: ${o.notionId})`
-        );
+        console.log(`  ${verb}: ${o.type}/${o.file} [${o.reason}] (notion_id: ${o.notionId})`);
       }
       const verb = DRY_RUN ? "Would prune" : "Pruned";
       console.log(
-        `\n  ${verb} ${pruneResults.pruned.length} orphan(s), kept ${pruneResults.kept} valid, ignored ${pruneResults.unmanaged} unmanaged`
+        `\n  ${year}: ${verb} ${pruneResults.pruned.length} orphan(s), kept ${pruneResults.kept} valid, ignored ${pruneResults.unmanaged} unmanaged`
       );
     }
   }
@@ -796,7 +850,20 @@ async function main() {
   if (totalErrors > 0) process.exit(1);
 }
 
-main().catch((err) => {
-  console.error("Fatal error:", err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error("Fatal error:", err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  syncRetros,
+  syncGoals,
+  syncGoalParents,
+  syncPersonalProjects,
+  pruneOrphans,
+  transformHighLevelGoal,
+  transformGoalTheme,
+  mirrorDir,
+};

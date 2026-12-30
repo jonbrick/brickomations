@@ -118,7 +118,9 @@ function buildSteps(tier, rangeFlag, node = NODE) {
       soft: true,
       timeout: 4 * 60 * 1000,
     },
-    { name: "pull", cmd: `${node} cli/pull.js --auto`, timeout: 8 * 60 * 1000 },
+    // pull fetches the year files for every year the pull-years rule picks
+    // (src/utils/year-data.js): two years around New Year, so a little more room.
+    { name: "pull", cmd: `${node} cli/pull.js --auto`, timeout: 10 * 60 * 1000 },
     { name: "vault-sync", cmd: `${node} cli/vault-sync.js --auto`, heavy: true },
     // Trash every Granola Sync debug log but the newest — the watchdog reads only
     // that one, and the rest sync to every device via the vault's iCloud container.

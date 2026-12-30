@@ -13,6 +13,7 @@
 const fs = require("fs");
 const path = require("path");
 const { buildMonthBundle, parseMonthArg, pad2 } = require("./month-bundle");
+const yearData = require("../src/utils/year-data");
 const {
   portfolioLines,
   laneText,
@@ -161,15 +162,16 @@ function render(b) {
 }
 
 function main() {
-  const mm = parseMonthArg(process.argv[2]);
+  const args = yearData.withoutYearFlag(process.argv);
+  const mm = parseMonthArg(args[2]);
   if (!mm) {
     process.stderr.write(
-      `usage: yarn --silent month:view <mm>  (mm must be an integer 1..12, got ${JSON.stringify(process.argv[2])})\n`
+      `usage: yarn --silent month:view <mm> [--year=YYYY]  (mm must be an integer 1..12, got ${JSON.stringify(args[2])})\n`
     );
     process.exit(1);
   }
   try {
-    const bundle = buildMonthBundle(mm);
+    const bundle = buildMonthBundle(mm, yearData.yearArg());
     // Human-readable render → stdout (Jon copies this into chat).
     process.stdout.write(render(bundle));
     // Full structured bundle → staged file for the skill's write phase.

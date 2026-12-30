@@ -9,7 +9,12 @@
  * Shares join/strip helpers with cli/plan-bundle.js so week and month
  * bundles agree on what "open", "settled", and "upcoming" mean.
  *
- * Usage: yarn --silent month:bundle <mm>   (1..12)
+ * Year: --year=YYYY, else the year of today's week. The month title lookup
+ * ("12. Dec") stays inside that year's files (data/<year>/). Date-range
+ * reads (events, trips, tickets, lookahead) read every year the span touches
+ * by date. January's prior month is the previous year's December.
+ *
+ * Usage: yarn --silent month:bundle <mm> [--year=YYYY]   (1..12)
  */
 
 const {
@@ -23,9 +28,12 @@ const {
   undatedBacklog,
   SETTLED,
   GOAL_CLOSED,
-  WEEKS_RELATION,
-  MONTHS_RELATION,
+  WEEKS_BASE,
+  MONTHS_BASE,
+  addDays,
 } = require("./plan-bundle");
+const yearData = require("../src/utils/year-data");
+const { relationIds } = yearData;
 
 // Forward lookahead past month end (2 weeks) — the next month's opening.
 const LOOKAHEAD_DAYS = 14;
@@ -40,11 +48,7 @@ function findMonthRecord(plan, mm) {
 function byMonth(records, monthNotionId) {
   if (!monthNotionId || !Array.isArray(records)) return null;
   return (
-    records.find(
-      (r) =>
-        Array.isArray(r[MONTHS_RELATION]) &&
-        r[MONTHS_RELATION].includes(monthNotionId)
-    ) || null
+    records.find((r) => relationIds(r, MONTHS_BASE).includes(monthNotionId)) || null
   );
 }
 
@@ -63,22 +67,35 @@ const rockSlim = (r) => ({
   Retro: r.Retro,
 });
 
-function buildMonthBundle(mm) {
-  const plan = loadJson("plan.json");
-  const life = loadJson("life.json");
-  const summaries = loadJson("summaries.json");
+function buildMonthBundle(mm, year = yearData.yearArg()) {
+  const plan = loadJson("plan.json", year);
+  const life = loadJson("life.json", year);
+  const summaries = loadJson("summaries.json", year);
 
   const monthRecord = findMonthRecord(plan, mm);
   if (!monthRecord) {
-    throw new Error(`month not found in plan.json: "${pad2(mm)}. …"`);
+    throw new Error(`month not found in data/${year}/plan.json: "${pad2(mm)}. …"`);
   }
   const monthNotionId = monthRecord._notionId;
-  const priorRecord = mm > 1 ? findMonthRecord(plan, mm - 1) : null;
+  // Prior month: mm - 1 in this year; January's is the previous year's
+  // December, from that year's files (null when they aren't there).
+  const priorYear = mm > 1 ? year : year - 1;
+  const priorFiles =
+    priorYear === year
+      ? { plan, life, summaries }
+      : yearData.exists("plan.json", priorYear)
+      ? {
+          plan: loadJson("plan.json", priorYear),
+          life: loadJson("life.json", priorYear),
+          summaries: loadJson("summaries.json", priorYear),
+        }
+      : null;
+  const priorRecord = priorFiles ? findMonthRecord(priorFiles.plan, mm > 1 ? mm - 1 : 12) : null;
   const priorNotionId = priorRecord ? priorRecord._notionId : null;
 
   // --- Weeks: the month's related Weeks rows, chronological, with the plan
   // state each already carries (the cascade skips weeks past 🔴 To Do).
-  const weekIds = new Set(monthRecord[WEEKS_RELATION] || []);
+  const weekIds = new Set(relationIds(monthRecord, WEEKS_BASE));
   const weeks = (plan.weeks || [])
     .filter((w) => weekIds.has(w._notionId))
     .map((w) => {
@@ -107,6 +124,11 @@ function buildMonthBundle(mm) {
     throw new Error(`month "${monthRecord.Month}" weeks missing Date Range (SET)`);
   }
 
+  // Date-range reads: every year the month span and lookahead touch.
+  const spanTo = addDays(end, LOOKAHEAD_DAYS);
+  const spanPlan = yearData.loadRange("plan.json", start, spanTo, { allowMissing: true });
+  const spanLife = yearData.loadRange("life.json", start, spanTo, { allowMissing: true });
+
   // --- Work state, same derivation as plan-bundle.
   const workProjectRows = (life.personalProjects || []).filter(
     (p) => p.Category === "💼 Work"
@@ -121,11 +143,11 @@ function buildMonthBundle(mm) {
   // --- Events / trips inside the month span. Trips overlap-match on their span.
   const tripStart = (t) => String(t.Date || t.Start || t["Start Date"] || "").slice(0, 10);
   const tripEnd = (t) => String(t["Date End"] || t.End || t["End Date"] || tripStart(t)).slice(0, 10);
-  const events = (plan.events || [])
+  const events = (spanPlan.events || [])
     .filter((e) => inRange(String(e.Date || "").slice(0, 10), start, end))
     .sort((a, b) => String(a.Date).localeCompare(String(b.Date)))
     .map(stripKeepId);
-  const trips = (plan.trips || [])
+  const trips = (spanPlan.trips || [])
     .filter((t) => tripStart(t) && tripStart(t) <= end && tripEnd(t) >= start)
     .sort((a, b) => tripStart(a).localeCompare(tripStart(b)))
     .map(stripKeepId);
@@ -134,6 +156,8 @@ function buildMonthBundle(mm) {
     generatedAt: new Date().toISOString(),
     dataPulledAt:
       (life._meta && (life._meta.pulledAt || life._meta.pulled_at)) || null,
+    year,
+    yearsMissing: [...new Set([...spanPlan._missing, ...spanLife._missing])],
     month: {
       number: mm,
       title: monthRecord.Month,
@@ -149,21 +173,22 @@ function buildMonthBundle(mm) {
     },
     priorMonth: priorRecord
       ? {
-          number: mm - 1,
+          number: mm > 1 ? mm - 1 : 12,
+          year: priorYear,
           title: priorRecord.Month,
           plans: {
-            personal: strip(byMonth(life.personalMonthlyPlans, priorNotionId)),
-            work: strip(byMonth(life.workMonthlyPlans, priorNotionId)),
+            personal: strip(byMonth(priorFiles.life.personalMonthlyPlans, priorNotionId)),
+            work: strip(byMonth(priorFiles.life.workMonthlyPlans, priorNotionId)),
           },
           recaps: {
-            personal: strip(byMonth(summaries.personalMonthlyRecap, priorNotionId)),
-            work: strip(byMonth(summaries.workMonthlyRecap, priorNotionId)),
+            personal: strip(byMonth(priorFiles.summaries.personalMonthlyRecap, priorNotionId)),
+            work: strip(byMonth(priorFiles.summaries.workMonthlyRecap, priorNotionId)),
           },
         }
       : null,
     events,
     trips,
-    upcoming: upcomingEventsTrips(plan, end, LOOKAHEAD_DAYS),
+    upcoming: upcomingEventsTrips(spanPlan, end, LOOKAHEAD_DAYS),
     inputs: {
       goals: (life.goals || [])
         .filter((g) => !GOAL_CLOSED.has(g.Status))
@@ -183,13 +208,12 @@ function buildMonthBundle(mm) {
       // Open tickets: due inside the month, or undated and unsettled.
       workTickets: {
         pulledAt: life._meta ? life._meta.pulledAt : null,
-        tickets: workTaskRows
-          .filter(
-            (t) =>
-              (inRange(t["Due Date"], start, end) && !SETTLED.has(t.Status)) ||
-              (!t["Due Date"] && !SETTLED.has(t.Status))
-          )
-          .map(stripKeepId),
+        tickets: [
+          ...(spanLife.tasks || []).filter(
+            (t) => t.Category === "💼 Work" && inRange(t["Due Date"], start, end) && !SETTLED.has(t.Status)
+          ),
+          ...workTaskRows.filter((t) => !t["Due Date"] && !SETTLED.has(t.Status)),
+        ].map(stripKeepId),
       },
     },
   };
@@ -201,15 +225,16 @@ function parseMonthArg(arg) {
 }
 
 function main() {
-  const mm = parseMonthArg(process.argv[2]);
+  const args = yearData.withoutYearFlag(process.argv);
+  const mm = parseMonthArg(args[2]);
   if (!mm) {
     process.stderr.write(
-      `usage: yarn --silent month:bundle <mm>  (mm must be an integer 1..12, got ${JSON.stringify(process.argv[2])})\n`
+      `usage: yarn --silent month:bundle <mm> [--year=YYYY]  (mm must be an integer 1..12, got ${JSON.stringify(args[2])})\n`
     );
     process.exit(1);
   }
   try {
-    process.stdout.write(JSON.stringify(buildMonthBundle(mm), null, 2) + "\n");
+    process.stdout.write(JSON.stringify(buildMonthBundle(mm, yearData.yearArg()), null, 2) + "\n");
   } catch (err) {
     process.stderr.write(`${err.message}\n`);
     process.exit(1);

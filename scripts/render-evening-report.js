@@ -58,7 +58,12 @@ const path = require("path");
 const os = require("os");
 
 const VAULT_DIR = path.join(os.homedir(), "projects", "brickocampus");
-const DATA_DIR = path.join(os.homedir(), "projects", "brickomations", "data");
+const yearData = require("../src/utils/year-data");
+// The repo's data/ (or BRICK_DATA_DIR), not a hard-coded checkout path.
+const DATA_DIR = yearData.dataDir();
+// Look-back for the year files: a task re-dated across Sun 2027-01-03 still
+// lives in its first year's table, so read every year this window touches.
+const LOOKBACK_DAYS = 7;
 
 // Event statuses that mean "did not occur" — dropped from Completed Events.
 const EVENT_DROP_STATUSES = new Set(["Won't Do", "N/A"]);
@@ -375,8 +380,10 @@ function main() {
     throw new Error(`invalid date arg: '${date}' (expected YYYY-MM-DD)`);
   }
 
-  const life = readJson("life.json");
-  const plan = readJson("plan.json");
+  const from = new Date(`${date}T12:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - LOOKBACK_DAYS);
+  const life = yearData.loadRange("life.json", from.toISOString().slice(0, 10), date);
+  const plan = yearData.loadRange("plan.json", from.toISOString().slice(0, 10), date);
   const calendar = readJson("calendar.json");
   const brief = readJsonOptional(path.join("briefs", `${date}.json`));
 

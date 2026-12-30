@@ -39,6 +39,7 @@
     "month:view": "node cli/month-view.js",
     "goals:view": "node cli/goals-view.js",
     "generate": "node cli/generate-year.js",
+    "migrate:years": "node cli/migrate-years.js",
     "tokens:check": "node cli/tokens/check.js",
     "tokens:refresh": "node cli/tokens/refresh.js",
     "tokens": "node cli/tokens/tokens.js",

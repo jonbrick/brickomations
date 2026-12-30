@@ -176,7 +176,7 @@ function applyTaskAnswers(lifeTasks, items) {
     if (!item.action || item.applied) continue;
     const rec = byId.get(item.notionId);
     if (!rec) {
-      skipped.push({ n: item.n, title: item.title, reason: "not in data/life.json (pull first)" });
+      skipped.push({ n: item.n, title: item.title, reason: "not in the life.json files read (pull first)" });
       continue;
     }
     if (isLinearBorn(rec)) {
@@ -216,7 +216,7 @@ function applyEntryAnswers(planEvents, planTrips, items) {
     if (!item.action || item.applied) continue;
     const rec = byId.get(item.notionId);
     if (!rec) {
-      skipped.push({ n: item.n, title: item.title, reason: "not in data/plan.json (pull first)" });
+      skipped.push({ n: item.n, title: item.title, reason: "not in the plan.json files read (pull first)" });
       continue;
     }
     if (item.action === "done" || item.action === "wontdo") {
@@ -288,7 +288,7 @@ function applyCreateAnswers(lifeTasks, items) {
       (t) => titleKey(t.Task) === titleKey(title) && String(t["Due Date"] || "").slice(0, 10) === item.date
     );
     if (dupe) {
-      skipped.push({ n: item.n, title, reason: `already in data/life.json on ${item.date}` });
+      skipped.push({ n: item.n, title, reason: `already in life.json on ${item.date}` });
       continue;
     }
     const row = {
