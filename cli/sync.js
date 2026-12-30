@@ -71,7 +71,7 @@ const logFile = path.join(
 const NODE = process.execPath;
 
 const DEFAULT_TIMEOUT = 3 * 60 * 1000; // 3 minutes per step
-const WALL_CLOCK_TIMEOUT = 15 * 60 * 1000; // 15 minutes total — caps the caffeinate wakelock so a runaway pipeline can't hold the mini awake forever. See _automation/_automation-readme.md "Wakelock and timeout contract". Bypassed for --date/--from/--to backfills (manual runs, not on the wakelock).
+const WALL_CLOCK_TIMEOUT = 15 * 60 * 1000; // 15 minutes total — caps the caffeinate wakelock so a runaway pipeline can't hold the mini awake forever. See ~/Documents/brickosystem/_automation/_automation-readme.md "Wakelock and timeout contract". Bypassed for --date/--from/--to backfills (manual runs, not on the wakelock).
 
 const rangeFlag = dateRangeFlags(range);
 
@@ -358,7 +358,7 @@ function main() {
 
   // Write heartbeat ping. Watchdog (com.brickomations.watchdog) reads this and alerts
   // via iMessage if the file is stale or status=failed. Silent on success.
-  // See _automation/_automation-readme.md "Heartbeat design".
+  // See ~/Documents/brickosystem/_automation/_automation-readme.md "Heartbeat design".
   const pingScript = path.join(projectDir, "scripts", "heartbeat-ping.sh");
   const pingStatus = errors.length > 0 ? "failed" : "ok";
   const pingArgs = ["yarn-sync", pingStatus];
