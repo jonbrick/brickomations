@@ -5,17 +5,17 @@
  * Reset apply: carry out the answers `/reset-today` wrote into
  * local/reset/<today>.json (produced by `yarn reset:view`).
  *
- *   Tasks  → data/life.json only (Due Date / Status on Notion-native rows).
+ *   Tasks  → data/<year>/life.json only (Due Date / Status on Notion-native rows).
  *            Notion is updated by the push that follows:
  *              yarn push --auto --only=tasks
  *            Linear-born rows are skipped and listed — they move in Linear.
- *   Creates → new 🟢 Done rows appended to data/life.json, marked `_create`;
+ *   Creates → new 🟢 Done rows appended to data/<year>/life.json, marked `_create`;
  *            the same push creates them in Notion (things that happened
  *            with no task). A same-title row due that day is skipped.
  *   Blocks → the main personal calendar directly (delete / move to a habit
  *            calendar / reschedule), each re-checked as a live `Planned:`
  *            event first.
- *   Events & trips → data/plan.json only (Date / Status), then:
+ *   Events & trips → data/<year>/plan.json only (Date / Status), then:
  *              yarn push --auto --only=events,trips
  *
  * Item answers:
@@ -30,6 +30,12 @@
  * Items without an action are left alone. Applied items are stamped
  * `applied`, so a re-run never repeats them.
  *
+ * The window can cross Sun 2027-01-03, so tasks and events are read from
+ * every year it touches (data/<year>/, src/utils/year-data.js) and each row
+ * is written back to its own year's file. A new done task goes to the year of
+ * its date's week. The push that follows runs once per year changed; this
+ * prints the commands.
+ *
  * Usage: yarn reset:apply [--dry-run] [--today=YYYY-MM-DD]
  */
 
@@ -37,12 +43,16 @@ require("dotenv").config();
 const fs = require("fs");
 const path = require("path");
 const GoogleCalendarService = require("../src/services/GoogleCalendarService");
-const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
+const tables = require("../src/config/tables");
+const yearData = require("../src/utils/year-data");
 const { applyPlannedAction } = require("../src/workflows/planned-event-actions");
-const { todayString, applyTaskAnswers, applyEntryAnswers, applyCreateAnswers } = require("../src/workflows/reset-today");
-
-const LIFE_PATH = path.join(__dirname, "..", "data", "life.json");
-const PLAN_PATH = path.join(__dirname, "..", "data", "plan.json");
+const {
+  todayString,
+  resetWindow,
+  applyTaskAnswers,
+  applyEntryAnswers,
+  applyCreateAnswers,
+} = require("../src/workflows/reset-today");
 const RESET_DIR = path.join(__dirname, "..", "local", "reset");
 const dryRun = process.argv.includes("--dry-run");
 
@@ -60,39 +70,55 @@ async function main() {
 
   console.log(`\n🔄 Reset apply — ${today}${dryRun ? " (dry run, nothing written)" : ""}`);
 
-  // Tasks → data/life.json
-  const life = JSON.parse(readFileSyncRetry(LIFE_PATH, "utf-8"));
+  // Every year the window (and any new task's date) touches.
+  const window = reset.window || resetWindow(today);
+  const createDates = (reset.creates || [])
+    .map((c) => c.date)
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || ""));
+  const days = [window.start, window.end, ...createDates].sort();
+  const from = days[0];
+  const to = days[days.length - 1];
+  const yearsWritten = new Set();
+
+  // Tasks → data/<year>/life.json
+  const life = yearData.loadRange("life.json", from, to);
   const { changes, skipped } = applyTaskAnswers(life.tasks, reset.tasks);
 
-  console.log(`\nTASKS → data/life.json (${changes.length})`);
+  console.log(`\nTASKS → data/<year>/life.json (${changes.length})`);
   for (const c of changes) console.log(`  ${String(c.n).padStart(2)}. ${c.title} · ${c.field} ${c.from} → ${c.to}`);
   for (const s of skipped) console.log(`  ${String(s.n).padStart(2)}. ⏭️  ${s.title} — ${s.reason}`);
 
   // New done tasks → data/life.json, created in Notion by the push
   const createResult = applyCreateAnswers(life.tasks, reset.creates);
+  // A new row belongs to the year of its date's week.
+  for (const t of life.tasks) {
+    if (t._create && !t._notionId && t._year === undefined) t._year = tables.yearOf(t["Due Date"]);
+  }
 
-  console.log(`\nNEW TASKS → data/life.json (${createResult.changes.length})`);
+  console.log(`\nNEW TASKS → data/<year>/life.json (${createResult.changes.length})`);
   for (const c of createResult.changes) console.log(`  ${String(c.n).padStart(2)}. + ${c.title} · ${c.date} · ${c.category} · 🟢 Done`);
   for (const s of createResult.skipped) console.log(`  ${String(s.n).padStart(2)}. ⏭️  ${s.title} — ${s.reason}`);
 
   if (!dryRun && changes.length + createResult.changes.length > 0) {
-    writeFileSyncRetry(LIFE_PATH, JSON.stringify(life, null, 2));
+    yearData.saveByYear("life.json", life);
+    for (const y of life._years) yearsWritten.add(y);
     const done = new Set(changes.map((c) => c.n));
     for (const t of reset.tasks) if (done.has(t.n)) t.applied = stamp;
     const created = new Set(createResult.changes.map((c) => c.n));
     for (const c of reset.creates || []) if (created.has(c.n)) c.applied = stamp;
   }
 
-  // Events & trips → data/plan.json
-  const plan = JSON.parse(readFileSyncRetry(PLAN_PATH, "utf-8"));
+  // Events & trips → data/<year>/plan.json
+  const plan = yearData.loadRange("plan.json", from, to);
   const entryResult = applyEntryAnswers(plan.events, plan.trips, reset.entries);
 
-  console.log(`\nEVENTS & TRIPS → data/plan.json (${entryResult.changes.length})`);
+  console.log(`\nEVENTS & TRIPS → data/<year>/plan.json (${entryResult.changes.length})`);
   for (const c of entryResult.changes) console.log(`  ${String(c.n).padStart(2)}. ${c.title} · ${c.field} ${c.from} → ${c.to}`);
   for (const s of entryResult.skipped) console.log(`  ${String(s.n).padStart(2)}. ⏭️  ${s.title} — ${s.reason}`);
 
   if (!dryRun && entryResult.changes.length > 0) {
-    writeFileSyncRetry(PLAN_PATH, JSON.stringify(plan, null, 2));
+    yearData.saveByYear("plan.json", plan);
+    for (const y of plan._years) yearsWritten.add(y);
     const done = new Set(entryResult.changes.map((c) => c.n));
     for (const e of reset.entries || []) if (done.has(e.n)) e.applied = stamp;
   }
@@ -112,6 +138,14 @@ async function main() {
   }
 
   if (!dryRun) fs.writeFileSync(resetPath, JSON.stringify(reset, null, 2) + "\n");
+
+  // One push per year written (an unchanged row is skipped by the push's
+  // delta check, so pushing a year with nothing new is a no-op).
+  const pushYears = [...yearsWritten].sort();
+  if (!dryRun && pushYears.length > 0) {
+    console.log("\nPush each year written:");
+    for (const y of pushYears) console.log(`  yarn push --auto --only=tasks,events,trips --year=${y}`);
+  }
 
   console.log("");
 }

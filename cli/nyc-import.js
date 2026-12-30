@@ -21,25 +21,25 @@ const db = new NotionDatabase();
 const NYC_DATABASES = {
   museums: {
     csvFile: path.join(process.env.HOME, "Downloads", "nyc-museums.csv"),
-    envVar: "NYC_MUSEUMS_DATABASE_ID",
+    sharedKey: "nycMuseums",
     configKey: "nycMuseums",
     label: "Museums",
   },
   restaurants: {
     csvFile: path.join(process.env.HOME, "Downloads", "nyc-restaurants.csv"),
-    envVar: "NYC_RESTAURANTS_DATABASE_ID",
+    sharedKey: "nycRestaurants",
     configKey: "nycRestaurants",
     label: "Restaurants",
   },
   tattoos: {
     csvFile: path.join(process.env.HOME, "Downloads", "nyc-tattoos.csv"),
-    envVar: "NYC_TATTOOS_DATABASE_ID",
+    sharedKey: "nycTattoos",
     configKey: "nycTattoos",
     label: "Tattoos",
   },
   venues: {
     csvFile: path.join(process.env.HOME, "Downloads", "nyc-venues.csv"),
-    envVar: "NYC_VENUES_DATABASE_ID",
+    sharedKey: "nycVenues",
     configKey: "nycVenues",
     label: "Venues",
   },
@@ -65,11 +65,9 @@ function buildProperties(row) {
 }
 
 async function importCsv(dbConfig, spinner) {
-  const databaseId = process.env[dbConfig.envVar];
-  if (!databaseId) {
-    console.log(`  - ${dbConfig.label}: ${dbConfig.envVar} not set, skipping`);
-    return { created: 0, skipped: 0, errors: 0 };
-  }
+  // The NYC tables are shared across years (tables file "shared"); a
+  // missing one throws instead of skipping.
+  const databaseId = require("../src/config/tables").sharedTableId(dbConfig.sharedKey);
 
   if (!fs.existsSync(dbConfig.csvFile)) {
     console.log(`  - ${dbConfig.label}: CSV not found at ${dbConfig.csvFile}`);

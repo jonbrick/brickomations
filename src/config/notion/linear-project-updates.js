@@ -21,12 +21,12 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_PROJECT_UPDATES_DATABASE_ID,
 
   properties: {
     name: { name: "Name", type: "title", enabled: true },
     date: { name: "Date", type: "date", enabled: true },
-    project: { name: "💎 2026 Projects", type: "relation", enabled: true },
+    // Real name carries the year ("💎 2027 Projects") — tables.columnFor.
+    project: { name: "💎 Projects", yearInName: true, type: "relation", enabled: true },
     author: { name: "Author", type: "select", enabled: true },
     health: { name: "Health", type: "select", enabled: true },
     changes: { name: "Changes", type: "rich_text", enabled: true },

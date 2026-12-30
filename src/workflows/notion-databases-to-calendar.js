@@ -10,6 +10,7 @@ const { formatDate, formatDateOnly, getToday } = require("../utils/date");
 const GoogleCalendarService = require("../services/GoogleCalendarService");
 const IntegrationDatabase = require("../databases/IntegrationDatabase");
 const { CALENDAR_SKIP_STATUSES } = require("../config/notion/task-categories");
+const tables = require("../config/tables");
 
 /**
  * Get display name for a record based on integration config
@@ -301,33 +302,18 @@ async function cleanupOrphanedEvents(
       results.cleanup = {};
     }
 
-    // Get ALL Notion records in date range (including synced ones)
+    // Get ALL Notion records in date range (including synced ones), from
+    // EVERY year's table: an event whose row sits in the other year's table
+    // isn't an orphan. A year the window needs that isn't listed, or a table
+    // that can't be read, throws here — before anything is deleted.
+    tables.assertWindowYearsListed(startDate, endDate);
     const allRecords = await repo.getAllInDateRange(startDate, endDate);
 
-    // Skip-status records are intentionally excluded so their stranded
-    // calendar events fall through to the orphan delete below.
-    const integrationProps = config.notion.properties[integrationId];
-    const statusPropName = integrationProps?.status
-      ? config.notion.getPropertyName(integrationProps.status)
-      : null;
-
-    // Build Set of valid Calendar Event IDs from Notion
-    const validEventIds = new Set();
-    let skippedDueToStatus = 0;
-    for (const record of allRecords) {
-      const eventId = repo.extractEventId(record);
-      if (!eventId) continue;
-
-      if (statusPropName) {
-        const status = repo.extractProperty(record, statusPropName);
-        if (status && CALENDAR_SKIP_STATUSES.includes(status)) {
-          skippedDueToStatus++;
-          continue;
-        }
-      }
-
-      validEventIds.add(eventId);
-    }
+    const { validEventIds, skippedDueToStatus } = buildKeepSet(
+      integrationId,
+      repo,
+      allRecords
+    );
 
     results.cleanup.validEventIds = validEventIds.size;
     results.cleanup.skippedDueToStatus = skippedDueToStatus;
@@ -343,8 +329,8 @@ async function cleanupOrphanedEvents(
 
     // Delete orphaned events (events not in Notion)
     let deletedCount = 0;
-    for (const calEvent of calendarEvents) {
-      if (!validEventIds.has(calEvent.id)) {
+    for (const calEvent of orphanedEvents(calendarEvents, validEventIds)) {
+      {
         try {
           await calendarService.deleteEvent(calendarId, calEvent.id);
           results.deleted.push({
@@ -372,6 +358,42 @@ async function cleanupOrphanedEvents(
       error: `Cleanup failed: ${error.message}`,
     });
   }
+}
+
+/**
+ * Calendar Event IDs that must survive a cleanup: every record's event ID,
+ * except rows whose Status is a skip status (their stranded events are meant
+ * to fall through to the delete). Pure, for tests and the dry run.
+ * @param {string} integrationId
+ * @param {Object} repo - IntegrationDatabase (extractEventId, extractProperty)
+ * @param {Array} allRecords - rows from every year's table
+ * @returns {{validEventIds: Set<string>, skippedDueToStatus: number}}
+ */
+function buildKeepSet(integrationId, repo, allRecords) {
+  const integrationProps = config.notion.properties[integrationId];
+  const statusPropName = integrationProps?.status
+    ? config.notion.getPropertyName(integrationProps.status)
+    : null;
+  const validEventIds = new Set();
+  let skippedDueToStatus = 0;
+  for (const record of allRecords) {
+    const eventId = repo.extractEventId(record);
+    if (!eventId) continue;
+    if (statusPropName) {
+      const status = repo.extractProperty(record, statusPropName);
+      if (status && CALENDAR_SKIP_STATUSES.includes(status)) {
+        skippedDueToStatus++;
+        continue;
+      }
+    }
+    validEventIds.add(eventId);
+  }
+  return { validEventIds, skippedDueToStatus };
+}
+
+/** Calendar events a cleanup would delete: the ones not in the keep set. Pure. */
+function orphanedEvents(calendarEvents, validEventIds) {
+  return (calendarEvents || []).filter((e) => !validEventIds.has(e.id));
 }
 
 /**
@@ -737,4 +759,7 @@ module.exports = {
   fieldMatches,
   getChangeDetectionMode,
   isFullResyncDue,
+  // Exported for test/rollover-2027.test.js and the rollover dry run.
+  buildKeepSet,
+  orphanedEvents,
 };

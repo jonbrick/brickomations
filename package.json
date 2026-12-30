@@ -5,6 +5,9 @@
   "main": "src/index.js",
   "scripts": {
     "test": "node test/run.js",
+    "tables:build": "node cli/tables-build.js",
+    "tables:check": "node cli/tables-check.js",
+    "rollover:dry-run": "node cli/rollover-dry-run.js",
     "pull": "node cli/pull.js",
     "pull:linear": "node cli/pull-linear.js",
     "linear:week": "node cli/pull-linear.js --tasks-only --days=8",
@@ -36,6 +39,7 @@
     "month:view": "node cli/month-view.js",
     "goals:view": "node cli/goals-view.js",
     "generate": "node cli/generate-year.js",
+    "migrate:years": "node cli/migrate-years.js",
     "tokens:check": "node cli/tokens/check.js",
     "tokens:refresh": "node cli/tokens/refresh.js",
     "tokens": "node cli/tokens/tokens.js",

@@ -1,26 +1,31 @@
 // Lists weeks needing retros for a given type (personal or work)
-// Usage: node scripts/retro-weeks.js personal
-//        node scripts/retro-weeks.js work
+// Usage: node scripts/retro-weeks.js personal [--year=YYYY]
+//        node scripts/retro-weeks.js work [--year=YYYY]
+// The year defaults to the year of today's week; its files are data/<year>/.
+// Week 53's retro after Sun 2027-01-03: node scripts/retro-weeks.js personal --year=2026
 //
 // A week whose date range hasn't closed yet is flagged "still in week" — a
 // retro run today is a partial read that gets revisited once the week closes.
 // Weeks that haven't started are hidden (nothing to retro yet).
 
-const type = process.argv[2];
+const yearData = require("../src/utils/year-data");
+const type = yearData.withoutYearFlag(process.argv)[2];
 if (!type || !["personal", "work"].includes(type)) {
-  console.error("Usage: node scripts/retro-weeks.js <personal|work>");
+  console.error("Usage: node scripts/retro-weeks.js <personal|work> [--year=YYYY]");
   process.exit(1);
 }
 
-const retro = require("../data/retro.json");
-const plan = require("../data/plan.json");
+const YEAR = yearData.yearArg(process.argv);
+const retro = yearData.load("retro.json", { year: YEAR });
+const plan = yearData.load("plan.json", { year: YEAR });
 
 const weeks = plan.weeks || [];
 const isPersonal = type === "personal";
 const retros = isPersonal ? retro.personalWeekly || [] : retro.workWeekly || [];
 const titleField = isPersonal ? "Personal Retro" : "Work Retro";
 
-const now = new Date();
+// Today honours BRICK_TODAY (dry runs), like src/config/tables.js.
+const now = require("../src/config/tables").today();
 const today = [
   now.getFullYear(),
   String(now.getMonth() + 1).padStart(2, "0"),
@@ -65,7 +70,7 @@ const needsWork = open
   .sort((a, b) => a.weekNum - b.weekNum);
 const hidden = open.length - needsWork.length;
 
-console.log("Weeks needing retro work:");
+console.log(`${YEAR} weeks needing retro work:`);
 for (const r of needsWork) {
   const flag = r.inWeek
     ? " — still in week, ends " + weekday(r.end) + " " + r.end

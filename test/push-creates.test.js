@@ -4,7 +4,7 @@
 // during rollover; a .env flipped early must not receive this year's rows).
 
 const { assert, assertEqual } = require("./helpers");
-const { planCreates, databaseTitle, assertCreateYear } = require("../src/utils/push-creates");
+const { planCreates, databaseTitle, assertCreateYear, createYear } = require("../src/utils/push-creates");
 
 const TYPES = { "Event Name": "title", Date: "date", Status: "status", Category: "select" };
 const pulled = (name, date) => ({
@@ -91,15 +91,35 @@ module.exports = {
   },
 
   // --- year guard ---
-  "the 2026 tables pass the year guard"() {
+  "a table titled with the create's year passes the guard"() {
     assertEqual(databaseTitle({ title: [{ plain_text: "2026 Events" }] }), "2026 Events");
-    assert(!throws(() => assertCreateYear("2026 Events", "Events")));
-    assert(!throws(() => assertCreateYear("✈️ 2026 Trips", "Trips")));
+    assert(!throws(() => assertCreateYear("2026 Events", "Events", 2026)));
+    assert(!throws(() => assertCreateYear("✈️ 2026 Trips", "Trips", 2026)));
+    assert(!throws(() => assertCreateYear("2027 Events", "Events", 2027)));
   },
-  "a 2027 table, a mixed title, or no year is refused"() {
-    assert(throws(() => assertCreateYear("2027 Events", "Events")));
-    assert(throws(() => assertCreateYear("2026 → 2027 Events", "Events")));
-    assert(throws(() => assertCreateYear("Events", "Events")));
-    assert(throws(() => assertCreateYear("", "Events")));
+  "another year's table, a mixed title, or no year is refused"() {
+    assert(throws(() => assertCreateYear("2027 Events", "Events", 2026)));
+    assert(throws(() => assertCreateYear("2026 Events", "Events", 2027)));
+    assert(throws(() => assertCreateYear("2026 → 2027 Events", "Events", 2026)));
+    assert(throws(() => assertCreateYear("Events", "Events", 2026)));
+    assert(throws(() => assertCreateYear("", "Events", 2026)));
+  },
+
+  // --- create year ---
+  "a create goes to the year of its date's week"() {
+    assertEqual(createYear({ Date: "2026-12-30" }, "events"), 2026);
+    assertEqual(createYear({ Date: "2027-01-01" }, "events"), 2026, "Fri 2027-01-01 is Week 53 of 2026");
+    assertEqual(createYear({ Date: "2027-01-03" }, "trips"), 2027);
+    assertEqual(createYear({ "Due Date": "2027-01-04" }, "tasks"), 2027, "tasks use Due Date");
+  },
+  "an undated create goes to the current year"() {
+    const before = process.env.BRICK_TODAY;
+    process.env.BRICK_TODAY = "2027-01-03";
+    try {
+      assertEqual(createYear({}, "tasks"), 2027);
+    } finally {
+      if (before === undefined) delete process.env.BRICK_TODAY;
+      else process.env.BRICK_TODAY = before;
+    }
   },
 };

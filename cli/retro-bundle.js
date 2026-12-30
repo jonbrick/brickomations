@@ -8,12 +8,19 @@
  *
  * Contract: ~/projects/brickocampus/personal/projects/doing/Build retro-week data bundler/bundle-shape.md
  *
- * Usage: yarn --silent retro:bundle <wk>            (JSON on stdout)
- *        yarn --silent retro:bundle --month <mm>    (too big to paste —
+ * Year: --year=YYYY, else the year of today's week. Everything is read from
+ * that year's files (data/<year>/): Week 53's retro and December's recap
+ * run with --year=2026 after Sun 2027-01-03. 2027 has no Week 53, so asking
+ * for it without --year stops with a message naming 2026.
+ *
+ * Usage: yarn --silent retro:bundle <wk> [--year=YYYY]            (JSON on stdout)
+ *        yarn --silent retro:bundle --month <mm> [--year=YYYY]    (too big to paste —
  *          stages local/retro/month-bundle-<MM>.json, same as month:view)
  */
 
 const path = require("path");
+const yearData = require("../src/utils/year-data");
+const { relationIds } = yearData;
 
 const PLUMBING_KEYS = new Set([
   "_notionId",
@@ -22,10 +29,12 @@ const PLUMBING_KEYS = new Set([
   "_titleKey",
   "_propertyTypes",
   "_hash",
+  "_year",
 ]);
 
-const WEEKS_RELATION = "⏰ 2026 Weeks";
-const MONTHS_RELATION = "🗓️ 2026 Months";
+// Year-named relations ("⏰ 2026 Weeks") are read with relationIds(row, base).
+const WEEKS_BASE = "⏰ Weeks";
+const isMonthsRelation = (key) => /^🗓️ \d{4} Months$/u.test(key);
 
 function strip(record) {
   if (!record || typeof record !== "object") return record;
@@ -38,19 +47,17 @@ function strip(record) {
 
 function joinByWeek(records, weekNotionId) {
   if (!Array.isArray(records)) return [];
-  return records.filter(
-    (r) =>
-      Array.isArray(r[WEEKS_RELATION]) &&
-      r[WEEKS_RELATION].includes(weekNotionId)
-  );
+  return records.filter((r) => relationIds(r, WEEKS_BASE).includes(weekNotionId));
 }
 
 function inRange(dateStr, start, end) {
   return typeof dateStr === "string" && dateStr >= start && dateStr <= end;
 }
 
-function loadJson(name) {
-  return require(path.join(__dirname, "..", "data", name));
+/** A year file from data/<year>/, or a shared file from data/. */
+function loadJson(name, year) {
+  if (yearData.YEAR_FILES.includes(name)) return yearData.load(name, { year });
+  return require(path.join(yearData.dataDir(), name));
 }
 
 // Day-level health logs (collected.json). Keep only the fields Beat 9 reads —
@@ -77,6 +84,9 @@ const SUPPS_FIELDS = [
   "No Supps",
   "AM Skipped",
   "PM Skipped",
+  // 2027 on: what was taken, from the day's links (null on 2026 rows).
+  "AM Supplement List",
+  "PM Supplement List",
 ];
 
 function healthRowsForWeek(rows, fields, start, end) {
@@ -91,20 +101,20 @@ function healthRowsForWeek(rows, fields, start, end) {
 // related weeks. Causal window: prior recaps are months < mm only. Bias
 // isolation: the target month's My Recap is dropped unless its AI Recap is
 // already filled (a revisit reads it only to keep Jon's anchors intact).
-function buildMonthRetroBundle(mm) {
+function buildMonthRetroBundle(mm, year) {
   const { findMonthRecord, byMonth } = require("./month-bundle");
-  const plan = loadJson("plan.json");
-  const summaries = loadJson("summaries.json");
-  const retro = loadJson("retro.json");
-  const life = loadJson("life.json");
+  const plan = loadJson("plan.json", year);
+  const summaries = loadJson("summaries.json", year);
+  const retro = loadJson("retro.json", year);
+  const life = loadJson("life.json", year);
   const journal = loadJson("journal.json");
   const linearTeam = loadJson("linearTeam.json");
 
   const monthRecord = findMonthRecord(plan, mm);
-  if (!monthRecord) throw new Error(`month not found in plan.json: ${mm}`);
+  if (!monthRecord) throw new Error(`month not found in data/${year}/plan.json: ${mm}`);
   const monthNotionId = monthRecord._notionId;
 
-  const weekIds = new Set(monthRecord[WEEKS_RELATION] || []);
+  const weekIds = new Set(relationIds(monthRecord, WEEKS_BASE));
   const weeks = (plan.weeks || [])
     .filter((w) => weekIds.has(w._notionId))
     .sort((a, b) =>
@@ -115,10 +125,8 @@ function buildMonthRetroBundle(mm) {
   const end = weeks[weeks.length - 1]["Date Range (SET) End"];
 
   const forWeeks = (records) =>
-    (Array.isArray(records) ? records : []).filter(
-      (r) =>
-        Array.isArray(r[WEEKS_RELATION]) &&
-        r[WEEKS_RELATION].some((id) => weekIds.has(id))
+    (Array.isArray(records) ? records : []).filter((r) =>
+      relationIds(r, WEEKS_BASE).some((id) => weekIds.has(id))
     );
   const byDate = (key) => (a, b) => String(a[key]).localeCompare(String(b[key]));
 
@@ -130,7 +138,7 @@ function buildMonthRetroBundle(mm) {
     if (!rec) return null;
     const out = strip(rec);
     for (const k of Object.keys(out)) {
-      if (k.endsWith(" Roll Up") || /^(AI|My) What /.test(k) || k === MONTHS_RELATION) {
+      if (k.endsWith(" Roll Up") || /^(AI|My) What /.test(k) || isMonthsRelation(k)) {
         delete out[k];
       }
     }
@@ -162,6 +170,7 @@ function buildMonthRetroBundle(mm) {
   };
 
   return {
+    year,
     month: {
       number: mm,
       title: monthRecord.Month,
@@ -221,47 +230,12 @@ function buildMonthRetroBundle(mm) {
   };
 }
 
-function main() {
-  if (process.argv[2] === "--month") {
-    const mmArg = process.argv[3];
-    const mm = Number.parseInt(mmArg, 10);
-    if (!Number.isInteger(mm) || mm < 1 || mm > 12) {
-      process.stderr.write(
-        `usage: yarn retro:bundle --month <mm>  (mm must be an integer 1..12, got ${JSON.stringify(mmArg)})\n`
-      );
-      process.exit(1);
-    }
-    try {
-      const bundle = buildMonthRetroBundle(mm);
-      const rel = `local/retro/month-bundle-${String(mm).padStart(2, "0")}.json`;
-      const out = path.join(__dirname, "..", rel);
-      require("fs").mkdirSync(path.dirname(out), { recursive: true });
-      require("fs").writeFileSync(out, JSON.stringify(bundle, null, 2) + "\n");
-      process.stdout.write(
-        `[retro month bundle staged → ${rel}] ${bundle.month.title} · ${bundle.month.start} → ${bundle.month.end} · ` +
-          `${bundle.month.weeks.length} weeks · ${bundle.retros.personal.length}+${bundle.retros.work.length} retros · ` +
-          `${bundle.journal.length} journal · ${bundle.tasks.length} tasks\n`
-      );
-    } catch (err) {
-      process.stderr.write(`${err.message}\n`);
-      process.exit(1);
-    }
-    return;
-  }
-
-  const wkArg = process.argv[2];
-  const wk = Number.parseInt(wkArg, 10);
-  if (!Number.isInteger(wk) || wk < 1 || wk > 53) {
-    process.stderr.write(
-      `usage: yarn retro:bundle <wk>  (wk must be an integer 1..53, got ${JSON.stringify(wkArg)})\n`
-    );
-    process.exit(1);
-  }
-
-  const plan = loadJson("plan.json");
-  const summaries = loadJson("summaries.json");
-  const retro = loadJson("retro.json");
-  const life = loadJson("life.json");
+function buildWeekRetroBundle(wk, year) {
+  yearData.assertWeekInYear(wk, year);
+  const plan = loadJson("plan.json", year);
+  const summaries = loadJson("summaries.json", year);
+  const retro = loadJson("retro.json", year);
+  const life = loadJson("life.json", year);
   const journal = loadJson("journal.json");
   const collected = loadJson("collected.json");
   const linearTeam = loadJson("linearTeam.json");
@@ -270,17 +244,13 @@ function main() {
   const weekTitle = `Week ${String(wk).padStart(2, "0")}`;
   const weekRecord = plan.weeks.find((w) => w.Week === weekTitle);
   if (!weekRecord) {
-    process.stderr.write(`week not found in plan.json: "${weekTitle}"\n`);
-    process.exit(1);
+    throw new Error(`week not found in data/${year}/plan.json: "${weekTitle}"`);
   }
   const weekNotionId = weekRecord._notionId;
   const start = weekRecord["Date Range (SET)"];
   const end = weekRecord["Date Range (SET) End"];
   if (!start || !end) {
-    process.stderr.write(
-      `week "${weekTitle}" missing Date Range (SET) / Date Range (SET) End\n`
-    );
-    process.exit(1);
+    throw new Error(`week "${weekTitle}" missing Date Range (SET) / Date Range (SET) End`);
   }
 
   const rocksForWeek = joinByWeek(plan.rocks, weekNotionId);
@@ -334,6 +304,7 @@ function main() {
     : null;
 
   const bundle = {
+    year,
     week: {
       number: wk,
       notionId: weekNotionId,
@@ -364,7 +335,62 @@ function main() {
     supplements,
   };
 
-  process.stdout.write(JSON.stringify(bundle, null, 2) + "\n");
+  return bundle;
 }
 
-main();
+function main() {
+  const argv = yearData.withoutYearFlag(process.argv);
+  let year;
+  try {
+    year = yearData.yearArg(process.argv);
+  } catch (err) {
+    process.stderr.write(`${err.message}\n`);
+    process.exit(1);
+  }
+  if (argv[2] === "--month") {
+    const mmArg = argv[3];
+    const mm = Number.parseInt(mmArg, 10);
+    if (!Number.isInteger(mm) || mm < 1 || mm > 12) {
+      process.stderr.write(
+        `usage: yarn retro:bundle --month <mm> [--year=YYYY]  (mm must be an integer 1..12, got ${JSON.stringify(mmArg)})\n`
+      );
+      process.exit(1);
+    }
+    try {
+      const bundle = buildMonthRetroBundle(mm, year);
+      const rel = `local/retro/month-bundle-${String(mm).padStart(2, "0")}.json`;
+      const out = path.join(__dirname, "..", rel);
+      require("fs").mkdirSync(path.dirname(out), { recursive: true });
+      require("fs").writeFileSync(out, JSON.stringify(bundle, null, 2) + "\n");
+      process.stdout.write(
+        `[retro month bundle staged → ${rel}] ${year} ${bundle.month.title} · ${bundle.month.start} → ${bundle.month.end} · ` +
+          `${bundle.month.weeks.length} weeks · ${bundle.retros.personal.length}+${bundle.retros.work.length} retros · ` +
+          `${bundle.journal.length} journal · ${bundle.tasks.length} tasks\n`
+      );
+    } catch (err) {
+      process.stderr.write(`${err.message}\n`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  const wkArg = argv[2];
+  const wk = Number.parseInt(wkArg, 10);
+  if (!Number.isInteger(wk) || wk < 1 || wk > 53) {
+    process.stderr.write(
+      `usage: yarn retro:bundle <wk> [--year=YYYY]  (wk must be an integer 1..53, got ${JSON.stringify(wkArg)})\n`
+    );
+    process.exit(1);
+  }
+
+  try {
+    process.stdout.write(JSON.stringify(buildWeekRetroBundle(wk, year), null, 2) + "\n");
+  } catch (err) {
+    process.stderr.write(`${err.message}\n`);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) main();
+
+module.exports = { buildWeekRetroBundle, buildMonthRetroBundle, joinByWeek, loadJson };

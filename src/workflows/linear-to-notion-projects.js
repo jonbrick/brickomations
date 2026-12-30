@@ -1,5 +1,5 @@
-// Upserts pulled Linear projects directly into the shared Notion 2026
-// Projects database (Linear → Notion → local: Notion is the one holistic
+// Upserts pulled Linear projects directly into each year's Notion Projects
+// table (Linear → Notion → local: Notion is the one holistic
 // layer; the phone reads it natively with no MCP/API call). Same pattern
 // as linear-to-notion-tasks — no separate mirror DB.
 //
@@ -31,10 +31,20 @@
 //     scope — e.g. a DE project Jon no longer leads) get Status 🫥 Gone — unless already settled
 //     (🟢 Done / ❌ Canceled rows stay as they are). Rows are never
 //     deleted — retiring one is a manual [DELETE] pass.
+//   - Years: every year's Projects table is read and
+//     helpers/linear-year-plan.js decides where each project is written. A
+//     current-year row is always updated, whatever the state. An open
+//     project (backlog/Icebox, planned, started, paused) with only an older
+//     row gets a current-year row, and the older row is marked 🫥 Gone after
+//     that create succeeds. Completed and canceled projects with no
+//     current-year row stay in their year and are never created in the new
+//     one; Gone projects aren't in the pull, so they never carry over.
 //   - Read-only sync: no write-back to Linear, ever.
 
 const NotionDatabase = require("../databases/NotionDatabase");
 const config = require("../config");
+const tables = require("../config/tables");
+const { planLinearYears } = require("./helpers/linear-year-plan");
 const { delay } = require("../utils/async");
 const {
   markdownToBlocks,
@@ -177,128 +187,171 @@ function changedFields(current, values) {
     );
 }
 
+/** Linear project states that count as finished (everything else is open). */
+const FINISHED_STATES = new Set(["completed", "canceled"]);
+
+function nyDateOf(isoTimestamp) {
+  return new Date(isoTimestamp).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+}
+
+/** Every year's Projects rows that carry a Linear ID, as in the Tasks sync. */
+async function loadRowsByYear(db) {
+  const rowsByYear = {};
+  for (const { year, id } of tables.tableIdsAllYears("projects")) {
+    const map = new Map();
+    for (const page of await db.queryDatabaseAll(id)) {
+      const linearId = db.extractProperty(page, "Linear ID");
+      if (!linearId) continue;
+      if (map.has(linearId)) {
+        throw new Error(
+          `${year} Projects has two rows for Linear project ${db.extractProperty(page, "Project")} — remove one, then rerun`
+        );
+      }
+      map.set(linearId, { pageId: page.id, status: db.extractProperty(page, "Status") || "", page });
+    }
+    rowsByYear[year] = map;
+  }
+  return rowsByYear;
+}
+
 /**
  * @param {Array} projects - Project records from pull-linear's
  *   toProjectRecord
  * @param {{dryRun?: boolean}} [opts] - dryRun reads Notion and reports the
  *   plan (counts + actions) without writing a thing.
- * @returns {Promise<{created: number, updated: number, gone: number, unchanged: number, actions: string[]}>}
+ * @returns {Promise<{created: number, updated: number, gone: number, retired: number, unchanged: number, actions: string[], retiredRows: Array}>}
  */
 async function syncLinearProjects(projects, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
-  const databaseId = config.notion.databases[CONFIG_KEY];
-  if (!databaseId) {
-    throw new Error(
-      "NOTION_PERSONAL_PROJECTS_DATABASE_ID is required (Notion database ID of 2026 Projects)"
-    );
-  }
-
   const db = new NotionDatabase();
   const backoffMs = config.sources.rateLimits.notion.backoffMs;
+  const currentYear = tables.currentYear();
 
-  const existingPages = await db.queryDatabaseAll(databaseId);
-  const pagesByLinearId = new Map();
-  for (const page of existingPages) {
-    const linearId = db.extractProperty(page, "Linear ID");
-    if (linearId) pagesByLinearId.set(linearId, page);
-  }
+  const rowsByYear = await loadRowsByYear(db);
+  const byId = new Map(projects.filter((p) => p.Id).map((p) => [p.Id, p]));
 
-  const counts = { created: 0, updated: 0, gone: 0, unchanged: 0, actions: [] };
-  const pulledIds = new Set();
+  // The projects pull brings every state, so open vs finished is explicit:
+  // completed / canceled are finished; backlog (🧊 Icebox), planned, started
+  // and paused are open and carry over.
+  const plan = planLinearYears({
+    items: [...byId.values()].map((p) => {
+      const settledAt = p["Completed At"] || p["Canceled At"] || "";
+      return {
+        id: p.Id,
+        settled: FINISHED_STATES.has(p.State),
+        settledDate: settledAt ? nyDateOf(settledAt) : null,
+      };
+    }),
+    rowsByYear,
+    currentYear,
+    finishedStatuses: SETTLED_STATUSES,
+    yearOf: tables.yearOf,
+  });
 
-  for (const project of projects) {
-    if (!project.Id) continue;
-    pulledIds.add(project.Id);
+  const counts = {
+    created: 0,
+    updated: 0,
+    gone: 0,
+    retired: 0,
+    unchanged: 0,
+    actions: [],
+    retiredRows: [],
+    laterYearRows: plan.laterYearRows,
+  };
 
+  const retire = async (r, title, reason) => {
+    counts.actions.push(`✕ gone ${title} in ${r.year} (${r.status} → ${GONE_STATUS}; ${reason})`);
+    counts.retired++;
+    counts.retiredRows.push({ title, year: r.year, from: r.status, reason });
+    if (dryRun) return;
+    await db.updatePage(r.pageId, { Status: { status: { name: GONE_STATUS } } }, CONFIG_KEY);
+    await delay(backoffMs);
+  };
+
+  for (const w of plan.writes) {
+    const project = byId.get(w.id);
     const values = syncedValues(project);
     const desiredBlocks = markdownToBlocks(project.Content || "");
     const desiredBody = normalizedBody(project.Content);
     const desiredIcon = iconFor(project);
-    const page = pagesByLinearId.get(project.Id);
 
-    if (!page) {
-      counts.actions.push(`+ create [${values.Status}] ${values.Project}`);
+    if (w.op === "create") {
+      const carried = w.retire.length > 0 ? ` (carried over from ${w.retire.map((r) => r.year).join(", ")})` : "";
+      counts.actions.push(`+ create in ${w.year} [${values.Status}] ${values.Project}${carried}`);
       counts.created++;
-      if (dryRun) continue;
-      const workCategory = workCategoryFor(project);
-      const created = await db.createPage(
-        databaseId,
-        {
-          ...toPayload(values),
-          Category: { select: { name: CREATE_ONLY_CATEGORY } },
-          ...(workCategory
-            ? { "Work Category": { select: { name: workCategory } } }
-            : {}),
-        },
-        [],
-        CONFIG_KEY
-      );
-      if (desiredIcon) {
+      if (!dryRun) {
+        const workCategory = workCategoryFor(project);
+        const created = await db.createPage(
+          tables.tableId("projects", w.year),
+          {
+            ...toPayload(values),
+            Category: { select: { name: CREATE_ONLY_CATEGORY } },
+            ...(workCategory ? { "Work Category": { select: { name: workCategory } } } : {}),
+          },
+          [],
+          CONFIG_KEY
+        );
+        if (desiredIcon) {
+          await delay(backoffMs);
+          await db.setPageIcon(created.id, desiredIcon);
+        }
+        // Body via replacePageContent, not createPage children — the create
+        // endpoint caps children at 100 blocks; replace appends in batches.
+        if (desiredBlocks.length > 0) {
+          await delay(backoffMs);
+          await db.replacePageContent(created.id, desiredBlocks);
+        }
         await delay(backoffMs);
-        await db.setPageIcon(created.id, desiredIcon);
       }
-      // Body via replacePageContent, not createPage children — the create
-      // endpoint caps children at 100 blocks; replace appends in batches.
-      if (desiredBlocks.length > 0) {
-        await delay(backoffMs);
-        await db.replacePageContent(created.id, desiredBlocks);
-      }
-      await delay(backoffMs);
+      // Only after the new row exists; a throw above leaves this for the
+      // next run.
+      for (const r of w.retire) await retire(r, values.Project, `now in ${w.year}`);
+      continue;
+    }
+
+    const page = rowsByYear[w.year].get(w.id).page;
+    const current = currentValues(db, page);
+    const propChanges = changedFields(current, values);
+    const currentIcon = page.icon?.type === "emoji" ? page.icon.emoji : "";
+    const iconChanged = Boolean(desiredIcon) && desiredIcon !== currentIcon;
+    // Body compare costs one block-list read per row per run (nested
+    // fetches never trigger: sync-written bodies are flat).
+    const currentBody = blocksToMarkdown(await db.getPageBlocks(page.id)).trim();
+    await delay(backoffMs);
+    const bodyChanged =
+      canonicalizeLinksForCompare(currentBody) !== canonicalizeLinksForCompare(desiredBody);
+    if (propChanges.length === 0 && !bodyChanged && !iconChanged) {
+      counts.unchanged++;
     } else {
-      const current = currentValues(db, page);
-      const propChanges = changedFields(current, values);
-      const currentIcon = page.icon?.type === "emoji" ? page.icon.emoji : "";
-      const iconChanged = Boolean(desiredIcon) && desiredIcon !== currentIcon;
-      // Body compare costs one block-list read per row per run (nested
-      // fetches never trigger: sync-written bodies are flat).
-      const currentBody = blocksToMarkdown(
-        await db.getPageBlocks(page.id)
-      ).trim();
-      await delay(backoffMs);
-      const bodyChanged =
-        canonicalizeLinksForCompare(currentBody) !==
-        canonicalizeLinksForCompare(desiredBody);
-      if (propChanges.length === 0 && !bodyChanged && !iconChanged) {
-        counts.unchanged++;
-        continue;
-      }
       const changes = [...propChanges];
-      if (iconChanged) {
-        changes.push(`Icon: ${currentIcon || "(none)"} → ${desiredIcon}`);
-      }
+      if (iconChanged) changes.push(`Icon: ${currentIcon || "(none)"} → ${desiredIcon}`);
       if (bodyChanged) changes.push("Body: rewritten from Linear");
-      counts.actions.push(`~ update ${values.Project} (${changes.join("; ")})`);
+      counts.actions.push(`~ update in ${w.year} ${values.Project} (${changes.join("; ")})`);
       counts.updated++;
-      if (dryRun) continue;
-      if (propChanges.length > 0) {
-        await db.updatePage(page.id, toPayload(values), CONFIG_KEY);
-        await delay(backoffMs);
-      }
-      if (iconChanged) {
-        await db.setPageIcon(page.id, desiredIcon);
-        await delay(backoffMs);
-      }
-      if (bodyChanged) {
-        await db.replacePageContent(page.id, desiredBlocks);
-        await delay(backoffMs);
+      if (!dryRun) {
+        if (propChanges.length > 0) {
+          await db.updatePage(page.id, toPayload(values), CONFIG_KEY);
+          await delay(backoffMs);
+        }
+        if (iconChanged) {
+          await db.setPageIcon(page.id, desiredIcon);
+          await delay(backoffMs);
+        }
+        if (bodyChanged) {
+          await db.replacePageContent(page.id, desiredBlocks);
+          await delay(backoffMs);
+        }
       }
     }
+    for (const r of w.retire) await retire(r, values.Project, `already in ${w.year}`);
   }
 
-  for (const [linearId, page] of pagesByLinearId) {
-    if (pulledIds.has(linearId)) continue;
-    if (SETTLED_STATUSES.has(db.extractProperty(page, "Status"))) continue;
-    counts.actions.push(
-      `✕ gone ${db.extractProperty(page, "Project")} ` +
-        `(${db.extractProperty(page, "Status")} → ${GONE_STATUS})`
-    );
+  for (const g of plan.gone) {
+    const title = db.extractProperty(rowsByYear[g.year].get(g.id).page, "Project");
+    counts.actions.push(`✕ gone ${title} in ${g.year} (${g.status} → ${GONE_STATUS}; not in the pull)`);
     counts.gone++;
     if (dryRun) continue;
-    await db.updatePage(
-      page.id,
-      { Status: { status: { name: GONE_STATUS } } },
-      CONFIG_KEY
-    );
+    await db.updatePage(g.pageId, { Status: { status: { name: GONE_STATUS } } }, CONFIG_KEY);
     await delay(backoffMs);
   }
 

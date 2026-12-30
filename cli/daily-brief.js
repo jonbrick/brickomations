@@ -38,7 +38,8 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 
 const REPO_ROOT = path.join(__dirname, "..");
-const DATA_DIR = path.join(REPO_ROOT, "data");
+const yearData = require("../src/utils/year-data");
+const DATA_DIR = yearData.dataDir();
 const BRIEFS_DIR = path.join(DATA_DIR, "briefs");
 const HEARTBEAT_SCRIPT = path.join(REPO_ROOT, "scripts", "heartbeat-ping.sh");
 const JOB_NAME = "brickomations-daily-brief";
@@ -48,8 +49,20 @@ const JOB_NAME = "brickomations-daily-brief";
 const CARRY_WINDOW_DAYS = 14;
 
 // Notion relation property names (property names, not database IDs).
-const WEEK_ROCKS_PROP = "🪨 2026 Rocks"; // on a 2026 Weeks record → rock IDs
-const TASK_ROCKS_PROP = "🪨 2026 Rocks"; // on a 2026 Tasks record → rock IDs
+// Rocks only exist in years whose tables list a Big Rocks table (2026; not
+// 2027) — otherwise both are null and no rock is read.
+// The column carries the year of the row's own table: a row read from
+// data/2026/ has "🪨 2026 Rocks". Rows carry `_year` from the loader; a row
+// without one (tests) takes its date's week year.
+const tables = require("../src/config/tables");
+function rocksProp(year) {
+  return tables.tableId("rocks", year) ? tables.col("🪨 Rocks", year) : null;
+}
+
+// Look-back for the brief's files: a task re-dated across Sun 2027-01-03
+// still lives in its first year's table, so read every year this window
+// touches.
+const LOOKBACK_DAYS = 7;
 
 // --- Date handling ---
 
@@ -115,7 +128,8 @@ function getTasks(life, date, rockById = new Map()) {
 
 /** {_notionId, title} of the first rock a task is related to, or null. */
 function taskRock(task, rockById) {
-  const ids = Array.isArray(task[TASK_ROCKS_PROP]) ? task[TASK_ROCKS_PROP] : [];
+  const prop = rocksProp(task._year ?? tables.yearOf(task["Due Date"]));
+  const ids = prop && Array.isArray(task[prop]) ? task[prop] : [];
   const rock = ids.map((id) => rockById.get(id)).find(Boolean);
   return rock ? { _notionId: rock._notionId, title: rockTitle(rock) } : null;
 }
@@ -154,7 +168,8 @@ function getWeek(plan, date) {
 function getRocks(plan, weekRecord, date) {
   const rocks = Array.isArray(plan.rocks) ? plan.rocks : [];
   const byId = new Map(rocks.map((r) => [r._notionId, r]));
-  const relIds = (weekRecord && weekRecord[WEEK_ROCKS_PROP]) || [];
+  const weekProp = weekRecord ? rocksProp(weekRecord._year ?? tables.yearOf(date)) : null;
+  const relIds = (weekProp && weekRecord[weekProp]) || [];
   let picked = relIds.map((id) => byId.get(id)).filter(Boolean);
   if (picked.length === 0) {
     picked = rocks.filter(
@@ -299,8 +314,10 @@ function main() {
   console.log(`[daily-brief] generating brief for ${date}`);
 
   try {
-    const life = readJsonOrFail("life.json");
-    const plan = readJsonOrFail("plan.json");
+    // Every year the look-back touches (data/<year>/): both around New Year.
+    const from = shiftDate(date, -LOOKBACK_DAYS);
+    const life = yearData.loadRange("life.json", from, date);
+    const plan = yearData.loadRange("plan.json", from, date);
     const calendar = readJsonOrFail("calendar.json");
 
     const weekRecord = findWeekRecord(plan, date);

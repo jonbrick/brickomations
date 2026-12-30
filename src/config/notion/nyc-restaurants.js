@@ -3,7 +3,6 @@
  */
 
 module.exports = {
-  database: process.env.NYC_RESTAURANTS_DATABASE_ID,
 
   properties: {
     name: { name: "Name", type: "title", enabled: true },

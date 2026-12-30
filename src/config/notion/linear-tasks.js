@@ -18,7 +18,6 @@
  */
 
 module.exports = {
-  database: process.env.TASKS_DATABASE_ID,
 
   properties: {
     task: { name: "Task", type: "title", enabled: true },

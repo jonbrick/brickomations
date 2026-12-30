@@ -85,12 +85,16 @@ No meditation collector exists — that calendar is hand-filled.
 
 ```
 cd ~/projects/brickomations && yarn pull --auto
-                            # Notion → local data/*.json (tasks, rocks,
-                            # plans, retros, goals, projects). MINI ONLY —
-                            # racing iCloud from the MacBook corrupts
-                            # data/. no prompts. --auto is its only
-                            # flag — anything else (e.g. --only=) exits 1
-                            # before pulling
+                            # Notion → local data/<year>/*.json (tasks,
+                            # rocks, plans, retros, goals, projects). Years:
+                            # every year in last/this/next week, plus the
+                            # previous year through Week 4 of the new one
+                            # (2026 until Sat 2027-01-30) — only years in
+                            # the Notion tables file. --year=YYYY pulls one
+                            # year. MINI ONLY — racing iCloud from the
+                            # MacBook corrupts data/. no prompts. --auto and
+                            # --year= are its only flags — anything else
+                            # (e.g. --only=) exits 1 before pulling
 
 cd ~/projects/brickomations && yarn pull:linear
                             # Linear → Notion (assigned issues → 2026
@@ -116,8 +120,11 @@ cd ~/projects/brickomations && yarn pull:linear
                             # tasks-only leg every 2 hours (see Heavy).
                             # no prompts
 
-cd ~/projects/brickomations && yarn push --auto
-                            # local retro/plan edits → Notion. manual +
+cd ~/projects/brickomations && yarn push --auto [--year=YYYY]
+                            # local retro/plan edits → Notion, from
+                            # data/<year>/ (default: the year of today's
+                            # week; Week 53 / December 2026 after
+                            # Sun 2027-01-03 need --year=2026). manual +
                             # skill-invoked only, never scheduled.
                             # no prompts
 
@@ -125,32 +132,40 @@ cd ~/projects/brickomations && yarn push --auto --only=tasks
                             # just the named sections (comma-separated:
                             # plan, collected, summaries, calendar, nyc,
                             # retro, life, tasks, events, trips). tasks =
-                            # life.json's 2026 Tasks only; events / trips =
+                            # life.json's Tasks only; events / trips =
                             # plan.json's Events / Trips only; dates
                             # included — what /reset-today pushes. Creates
                             # rows staged with _create and no _notionId:
-                            # 2026 Tasks (from reset:apply), and Events /
+                            # Tasks (from reset:apply), and Events /
                             # Trips in plan.json (deduped on name + Date,
-                            # only into the 2026 tables — the target's
-                            # title is checked first). Writes the new id
+                            # into the table of the year of the row's
+                            # week — the target's title is checked first;
+                            # a row in another year's folder stops the
+                            # push before anything is sent). Writes the new id
                             # back; other rows without an id are skipped.
                             # --dry-run previews.
                             # no prompts
 
 cd ~/projects/brickomations && yarn vault-sync
-                            # Notion → markdown mirrors: retros/goals/high-level-goals/goal-themes
-                            # into the vault's personal/; personal projects
-                            # (frontmatter + page body) into
-                            # brickography/projects/<todo|doing|done>/.
+                            # Notion → markdown mirrors, one folder per year
+                            # in data/: retros/goals/high-level-goals/goal-themes
+                            # into the vault's personal/<type>/<year>/;
+                            # personal projects (frontmatter + page body)
+                            # into brickography/projects/<year>/<todo|doing|done>/.
+                            # --prune works one year at a time and skips a
+                            # year whose files are missing or empty.
                             # Read-only copies — edit in Notion. no prompts
 ```
 
 ## Bundles — session inputs for skills
 
 ```
-cd ~/projects/brickomations && yarn retro:bundle <N>
+cd ~/projects/brickomations && yarn retro:bundle <N> [--year=YYYY]
                             # week N retro bundle (use --silent; pair with
-                            # node scripts/retro-readiness.js <N> <N>)
+                            # node scripts/retro-readiness.js <N> <N>).
+                            # Every bundle, view and helper script below
+                            # takes --year=YYYY; the default is the year of
+                            # today's week. Week 53 is 2026 only.
 
 cd ~/projects/brickomations && yarn --silent retro:bundle --month <MM>
                             # month MM recap bundle for /recap-month (weekly
@@ -169,21 +184,23 @@ cd ~/projects/brickomations && yarn --silent plan:view <N>
 
 cd ~/projects/brickomations && yarn reset:view
                             # /reset-today's read: the past 7 days through
-                            # yesterday — open tasks (data/life.json) and
+                            # yesterday — open tasks (data/<year>/life.json) and
                             # Planned: blocks (main personal calendar,
                             # verdict from data/calendar.json actuals), and
                             # events / trips past their last day but still
-                            # open (data/plan.json), all numbered; stages
+                            # open (data/<year>/plan.json), all numbered; stages
                             # local/reset/<today>.json.
                             # read-only. no prompts
 
 cd ~/projects/brickomations && yarn reset:apply [--dry-run]
                             # carries out the answers in
-                            # local/reset/<today>.json: tasks → data/life.json,
+                            # local/reset/<today>.json: tasks → data/<year>/life.json,
                             # new done tasks ("creates") → new life.json rows
                             # marked _create (same-title row that day skipped),
-                            # events / trips → data/plan.json (then yarn push
-                            # --auto --only=tasks,events,trips), blocks →
+                            # events / trips → data/<year>/plan.json, each row
+                            # in its own year's file (then one yarn push
+                            # --auto --only=tasks,events,trips --year=<year>
+                            # per year written — it prints them), blocks →
                             # the calendar directly. Linear-born rows are
                             # skipped (they move in Linear). Mac mini.
                             # no prompts
@@ -195,7 +212,7 @@ cd ~/projects/brickomations && yarn --silent month:view <MM>
                             # <MM> emits the JSON alone
 
 cd ~/projects/brickomations && yarn --silent goals:view
-                            # every 2026 goal by high level goal — status, date,
+                            # every goal of the year by high level goal — status, date,
                             # statement, linked projects/tasks/events, and
                             # the number the data holds (weight, BP, reading,
                             # cooking); stages local/plan/goals-bundle.json
@@ -206,6 +223,20 @@ cd ~/projects/brickomations && node scripts/retro-weeks.js personal
 
 cd ~/projects/brickomations && node scripts/reconcile-planned-events.js --pull <N>
                             # audit Planned: calendar events for week N
+```
+
+## One-time — move into year folders (Rollover 2027)
+
+```
+cd ~/projects/brickomations && yarn migrate:years --year=2026 --dry-run
+                            # moves data/{plan,life,retro,summaries}.json →
+                            # data/2026/, the vault mirrors → personal/<type>/2026/,
+                            # projects/<bucket>/ → projects/2026/<bucket>/.
+                            # Checks Week 01 and Week 53 have 2026's dates
+                            # first. Moves only (no copies, no deletes).
+                            # Real run: --log=<backup>/move-log.json.
+                            # --undo --log=… puts every file back and sends
+                            # the 2027 folders to the Trash
 ```
 
 ## Heavy — the full pipeline
@@ -254,10 +285,10 @@ cd ~/projects/brickomations && yarn test
 ## Local data map (data/ = iCloud Brickography)
 
 ```
-life.json                   # tasks / plans / projects
-plan.json                   # weeks / rocks / events
-retro.json                  # retros
-summaries.json              # week + month rollups
+<year>/life.json            # tasks / plans / projects (2026/, 2027/)
+<year>/plan.json            # weeks / rocks / events
+<year>/retro.json           # retros
+<year>/summaries.json       # week + month rollups
 calendar.json               # habit calendars
 collected.json              # raw sources
 journal.json                # 5MJ

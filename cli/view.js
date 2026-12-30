@@ -35,12 +35,14 @@ const server = http.createServer((req, res) => {
   }
 
   // Also serve data/ directory for HTML viewers that reference ../../data/
+  // Ignore the query string (?year=2026 picks the plan viewer's year).
+  const urlNoQuery = req.url.split("?")[0];
   let filePath;
-  if (req.url.startsWith("/data/")) {
-    filePath = path.join(__dirname, "..", req.url);
+  if (urlNoQuery.startsWith("/data/")) {
+    filePath = path.join(__dirname, "..", urlNoQuery);
   } else {
     // Map /plan/ to /plan/index.html
-    let urlPath = req.url;
+    let urlPath = urlNoQuery;
     if (urlPath.endsWith("/")) urlPath += "index.html";
     filePath = path.join(LOCAL_DIR, urlPath);
   }

@@ -13,10 +13,20 @@
  * Mirrors cli/retro-bundle.js conventions (joinByWeek via the Weeks
  * relation, plumbing-key stripping, fail loud, --silent stdout JSON).
  *
- * Usage: yarn --silent plan:bundle <wk>
+ * Year: the week's year comes from --year=YYYY, else the year of today's
+ * week. Title and Week Number lookups stay inside that year's files
+ * (data/<year>/), because both years have a "Week 01". Date-range reads that
+ * run past the year's edge (Week 53's plan span reaches Sun 2027-01-03) read
+ * the neighbouring year's files by date. Week 1's prior week is the previous
+ * year's last week.
+ *
+ * Usage: yarn --silent plan:bundle <wk> [--year=YYYY]
  */
 
 const path = require("path");
+const yearData = require("../src/utils/year-data");
+const { relationIds } = yearData;
+const { weeksInYear } = require("../src/utils/date");
 
 const PLUMBING_KEYS = new Set([
   "_notionId",
@@ -27,10 +37,14 @@ const PLUMBING_KEYS = new Set([
   "_hash",
   "_content",
   "_contentHash",
+  "_year",
 ]);
 
-const WEEKS_RELATION = "⏰ 2026 Weeks";
-const MONTHS_RELATION = "🗓️ 2026 Months";
+// Year-named relations ("⏰ 2026 Weeks") are read with relationIds(row,
+// base), which finds the row's own year's column.
+const WEEKS_BASE = "⏰ Weeks";
+const MONTHS_BASE = "🗓️ Months";
+const PROJECTS_BASE = "💎 Projects";
 
 // Forward-lookahead window for events/trips past the plan span (3 weeks).
 const LOOKAHEAD_DAYS = 21;
@@ -70,11 +84,7 @@ function stripKeepId(record) {
 
 function joinByWeek(records, weekNotionId) {
   if (!Array.isArray(records)) return [];
-  return records.filter(
-    (r) =>
-      Array.isArray(r[WEEKS_RELATION]) &&
-      r[WEEKS_RELATION].includes(weekNotionId)
-  );
+  return records.filter((r) => relationIds(r, WEEKS_BASE).includes(weekNotionId));
 }
 
 // Date values may carry a time ("2026-10-18T13:00:00.000-04:00"); compare
@@ -213,8 +223,16 @@ function upcomingEventsTrips(plan, weekEnd, days) {
   };
 }
 
-function loadJson(name) {
-  return require(path.join(__dirname, "..", "data", name));
+/**
+ * A data file. The four year files need a year (data/<year>/<name>); the
+ * shared ones (calendar, collected) don't.
+ */
+function loadJson(name, year) {
+  if (yearData.YEAR_FILES.includes(name)) {
+    if (year === undefined) throw new Error(`loadJson("${name}") needs a year`);
+    return yearData.load(name, { year });
+  }
+  return require(path.join(yearData.dataDir(), name));
 }
 
 // Task statuses that mean "off the board" — settled in Notion or dropped from
@@ -225,7 +243,6 @@ const SETTLED = new Set(["🟢 Done", "🛑 Canceled", "🫥 Gone"]);
 // Considering / To Do / To Book / Scheduled / Doing, all of which stay live.
 // Canon: notion-conventions § 2026 Goals.
 const GOAL_CLOSED = new Set(["🟢 Done", "↗️ Next Year", "❌ Cancelled"]);
-const PROJECTS_RELATION = "💎 2026 Projects";
 
 // Open-task count per project id, from the tasks' project relation. Notion's
 // `Open Tasks` formula is a rendered string (and null on work rows), so the
@@ -234,7 +251,7 @@ function openTaskCounts(life) {
   const counts = new Map();
   for (const t of life.tasks || []) {
     if (SETTLED.has(t.Status)) continue;
-    for (const id of t[PROJECTS_RELATION] || []) {
+    for (const id of relationIds(t, PROJECTS_BASE)) {
       counts.set(id, (counts.get(id) || 0) + 1);
     }
   }
@@ -252,7 +269,7 @@ function undatedBacklog(life) {
     if (t.Category === "💼 Work") continue;
     if (t["Due Date"]) continue;
     if (SETTLED.has(t.Status)) continue;
-    const rel = Array.isArray(t[PROJECTS_RELATION]) ? t[PROJECTS_RELATION] : [];
+    const rel = relationIds(t, PROJECTS_BASE);
     const project = rel.length
       ? nameById.get(rel[0]) || "(unknown project)"
       : "(no project)";
@@ -264,12 +281,13 @@ function undatedBacklog(life) {
     .sort((a, b) => b.count - a.count || a.project.localeCompare(b.project));
 }
 
-function buildBundle(wk) {
-  const plan = loadJson("plan.json");
-  const life = loadJson("life.json");
+function buildBundle(wk, year = yearData.yearArg()) {
+  yearData.assertWeekInYear(wk, year);
+  const plan = loadJson("plan.json", year);
+  const life = loadJson("life.json", year);
   const calendar = loadJson("calendar.json");
   const collected = loadJson("collected.json");
-  const retro = loadJson("retro.json");
+  const retro = loadJson("retro.json", year);
 
   // Work state derives from Notion: pull-linear upserts Linear projects +
   // issues into 2026 Projects / 2026 Tasks, and yarn pull lands both DBs
@@ -292,7 +310,7 @@ function buildBundle(wk) {
   const taskWeekKey = `Week ${wk}`;
   const weekRecord = plan.weeks.find((w) => w.Week === weekTitle);
   if (!weekRecord) {
-    throw new Error(`week not found in plan.json: "${weekTitle}"`);
+    throw new Error(`week not found in data/${year}/plan.json: "${weekTitle}"`);
   }
   const weekNotionId = weekRecord._notionId;
   const start = weekRecord["Date Range (SET)"];
@@ -304,14 +322,24 @@ function buildBundle(wk) {
   }
   const planEnd = addDays(end, PLAN_OVERHANG_DAYS);
 
+  // Date-range reads over the plan span and lookahead: every year they touch
+  // (Week 53's span reaches into 2027). A neighbouring year with no file yet
+  // is listed in yearsMissing, never replaced.
+  const spanTo = addDays(planEnd, LOOKAHEAD_DAYS);
+  const spanPlan = yearData.loadRange("plan.json", start, spanTo, { allowMissing: true });
+  const spanLife = yearData.loadRange("life.json", start, spanTo, { allowMissing: true });
+
   // --- Tasks: Week Number is the clean key (string "Week 28"); union with
   // Due Date range over the plan span (so next Sunday's tasks show and the
   // plan doesn't double-book them).
   const seenTasks = new Set();
-  const weekTasks = (life.tasks || []).filter((t) => {
-    const match =
-      t["Week Number"] === taskWeekKey || inRange(t["Due Date"], start, planEnd);
-    if (!match || seenTasks.has(t._notionId)) return false;
+  // Week Number ("Week 1") only means this week inside this year's file;
+  // due-in-span reads every year the span touches.
+  const weekTasks = [
+    ...(life.tasks || []).filter((t) => t["Week Number"] === taskWeekKey),
+    ...(spanLife.tasks || []).filter((t) => inRange(t["Due Date"], start, planEnd)),
+  ].filter((t) => {
+    if (seenTasks.has(t._notionId)) return false;
     seenTasks.add(t._notionId);
     return true;
   });
@@ -338,7 +366,7 @@ function buildBundle(wk) {
   for (const e of joinByWeek(plan.events, weekNotionId)) {
     eventsById.set(e._notionId, e);
   }
-  for (const e of plan.events || []) {
+  for (const e of spanPlan.events || []) {
     if (inRange(e.Date, start, planEnd)) eventsById.set(e._notionId, e);
   }
   const events = [...eventsById.values()].map(strip);
@@ -346,7 +374,7 @@ function buildBundle(wk) {
   for (const t of joinByWeek(plan.trips, weekNotionId)) {
     tripsById.set(t._notionId, t);
   }
-  for (const t of plan.trips || []) {
+  for (const t of spanPlan.trips || []) {
     const s = typeof t.Date === "string" ? t.Date.slice(0, 10) : null;
     const e = typeof t["Date End"] === "string" ? t["Date End"].slice(0, 10) : s;
     if (s && s <= planEnd && e >= start) tripsById.set(t._notionId, t);
@@ -367,24 +395,32 @@ function buildBundle(wk) {
     )
     .map(calSlim);
   // --- Inputs (read-only context; the "lens").
-  const monthRecord = (plan.months || []).find(
-    (m) =>
-      Array.isArray(m[WEEKS_RELATION]) &&
-      m[WEEKS_RELATION].includes(weekNotionId)
+  const monthRecord = (plan.months || []).find((m) =>
+    relationIds(m, WEEKS_BASE).includes(weekNotionId)
   );
   const monthNotionId = monthRecord ? monthRecord._notionId : null;
   const findMonthPlan = (plans) =>
     monthNotionId
-      ? (plans || []).find(
-          (p) =>
-            Array.isArray(p[MONTHS_RELATION]) &&
-            p[MONTHS_RELATION].includes(monthNotionId)
-        ) || null
+      ? (plans || []).find((p) => relationIds(p, MONTHS_BASE).includes(monthNotionId)) || null
       : null;
 
-  const priorWeekRecord = plan.weeks.find(
-    (w) => w.Week === `Week ${String(wk - 1).padStart(2, "0")}`
-  );
+  // Prior week: wk - 1 in this year, or for Week 1 the previous year's last
+  // week (2027's Week 1 → 2026's Week 53), read from that year's files.
+  const priorYear = wk > 1 ? year : year - 1;
+  const priorWk = wk > 1 ? wk - 1 : weeksInYear(year - 1);
+  const priorFiles =
+    priorYear === year
+      ? { plan, life, retro }
+      : yearData.exists("plan.json", priorYear)
+      ? {
+          plan: loadJson("plan.json", priorYear),
+          life: loadJson("life.json", priorYear),
+          retro: loadJson("retro.json", priorYear),
+        }
+      : null;
+  const priorWeekRecord = priorFiles
+    ? priorFiles.plan.weeks.find((w) => w.Week === `Week ${String(priorWk).padStart(2, "0")}`)
+    : null;
   const priorWeekNotionId = priorWeekRecord ? priorWeekRecord._notionId : null;
   const priorRetroStatus = (rows) => {
     const r = joinByWeek(rows, priorWeekNotionId)[0];
@@ -394,10 +430,10 @@ function buildBundle(wk) {
   const priorStart = priorWeekRecord ? priorWeekRecord["Date Range (SET)"] : null;
   const priorEnd = priorWeekRecord ? priorWeekRecord["Date Range (SET) End"] : null;
   const priorOpen = priorWeekRecord
-    ? (life.tasks || []).filter(
+    ? (priorFiles.life.tasks || []).filter(
         (t) =>
           !SETTLED.has(t.Status) &&
-          (t["Week Number"] === `Week ${wk - 1}` ||
+          (t["Week Number"] === `Week ${priorWk}` ||
             (priorStart && priorEnd && inRange(t["Due Date"], priorStart, priorEnd)))
       )
     : [];
@@ -410,6 +446,9 @@ function buildBundle(wk) {
     generatedAt: new Date().toISOString(),
     dataPulledAt:
       (life._meta && (life._meta.pulledAt || life._meta.pulled_at)) || null,
+    year,
+    // Neighbouring years the span touches that have no files yet.
+    yearsMissing: [...new Set([...spanPlan._missing, ...spanLife._missing])],
     week: {
       number: wk,
       title: weekTitle,
@@ -424,7 +463,7 @@ function buildBundle(wk) {
     events,
     trips,
     // Forward events/trips past the plan span — planning lookahead.
-    upcoming: upcomingEventsTrips(plan, planEnd, LOOKAHEAD_DAYS),
+    upcoming: upcomingEventsTrips(spanPlan, planEnd, LOOKAHEAD_DAYS),
     existingState: {
       rocks: {
         personal: rocksForWeek
@@ -474,13 +513,12 @@ function buildBundle(wk) {
       // settled (🟢 Done / 🛑 Canceled) or dropped from Linear (🫥 Gone).
       workTickets: {
         pulledAt: life._meta ? life._meta.pulledAt : null,
-        tickets: workTaskRows
-          .filter(
-            (t) =>
-              inRange(t["Due Date"], start, planEnd) ||
-              (!t["Due Date"] && !SETTLED.has(t.Status))
-          )
-          .map(stripKeepId),
+        tickets: [
+          ...(spanLife.tasks || []).filter(
+            (t) => t.Category === "💼 Work" && inRange(t["Due Date"], start, planEnd)
+          ),
+          ...workTaskRows.filter((t) => !t["Due Date"] && !SETTLED.has(t.Status)),
+        ].map(stripKeepId),
       },
       monthPlans: {
         personal: strip(findMonthPlan(life.personalMonthlyPlans)),
@@ -488,30 +526,31 @@ function buildBundle(wk) {
       },
       priorWeek: priorWeekNotionId
         ? {
-            number: wk - 1,
+            number: priorWk,
+            year: priorYear,
             start: priorWeekRecord["Date Range (SET)"] || null,
             end: priorWeekRecord["Date Range (SET) End"] || null,
             retros: {
               personal:
-                strip(joinByWeek(retro.personalWeekly, priorWeekNotionId)[0]) ||
+                strip(joinByWeek(priorFiles.retro.personalWeekly, priorWeekNotionId)[0]) ||
                 null,
               work:
-                strip(joinByWeek(retro.workWeekly, priorWeekNotionId)[0]) ||
+                strip(joinByWeek(priorFiles.retro.workWeekly, priorWeekNotionId)[0]) ||
                 null,
             },
-            rocks: joinByWeek(plan.rocks, priorWeekNotionId).map(strip),
+            rocks: joinByWeek(priorFiles.plan.rocks, priorWeekNotionId).map(strip),
             // Upstream state the audit beat reads: was last week retro'd, and
             // what's still open there. /retro-week is what re-dates or closes
             // last week's tasks — skip it and they'd otherwise vanish from
             // this week's bundle (tasks join by Week Number or due-in-span).
             retroStatus: {
-              personal: priorRetroStatus(retro.personalWeekly),
-              work: priorRetroStatus(retro.workWeekly),
+              personal: priorRetroStatus(priorFiles.retro.personalWeekly),
+              work: priorRetroStatus(priorFiles.retro.workWeekly),
             },
             openTasks: priorOpenTasks,
             // Prior week's numbers are the defaults for the habit walk.
             habitsPlan:
-              strip(joinByWeek(life.habitsPlan, priorWeekNotionId)[0]) || null,
+              strip(joinByWeek(priorFiles.life.habitsPlan, priorWeekNotionId)[0]) || null,
             // Prior week's real actuals from the dedicated habit calendars —
             // the better default when the 🌱 plan row is blank (unplanned week).
             habitActuals:
@@ -534,7 +573,8 @@ function buildBundle(wk) {
 }
 
 function main() {
-  const wkArg = process.argv[2];
+  const args = yearData.withoutYearFlag(process.argv);
+  const wkArg = args[2];
   const wk = Number.parseInt(wkArg, 10);
   if (!Number.isInteger(wk) || wk < 1 || wk > 53) {
     process.stderr.write(
@@ -543,7 +583,7 @@ function main() {
     process.exit(1);
   }
   try {
-    process.stdout.write(JSON.stringify(buildBundle(wk), null, 2) + "\n");
+    process.stdout.write(JSON.stringify(buildBundle(wk, yearData.yearArg()), null, 2) + "\n");
   } catch (err) {
     process.stderr.write(`${err.message}\n`);
     process.exit(1);
@@ -566,8 +606,8 @@ module.exports = {
   SETTLED,
   GOAL_CLOSED,
   PLAN_OVERHANG_DAYS,
-  WEEKS_RELATION,
-  MONTHS_RELATION,
+  WEEKS_BASE,
+  MONTHS_BASE,
 };
 
 if (require.main === module) {

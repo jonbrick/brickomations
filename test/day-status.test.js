@@ -18,7 +18,12 @@ const {
 const repo = {
   extractProperty: (rec, name) => (rec.props[name] === undefined ? null : rec.props[name]),
 };
-const rec = (props) => ({ props });
+// Rows sit in the fake 2026 Supplements/Medication table (test fixture), so
+// the supplements transformer uses the 2026 "routine" format.
+const rec = (props, databaseId = "fake-2026-supplements") => ({
+  props,
+  parent: { type: "database_id", database_id: databaseId },
+});
 
 // The exact strings both DBs' Status formulas emit (read via the Notion API;
 // the two formulas were made identical Sun 2026-11-01). The decoration test

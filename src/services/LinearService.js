@@ -173,6 +173,8 @@ class LinearService {
               priorityLabel
               startDate
               targetDate
+              completedAt
+              canceledAt
               lead { id name }
               teams(first: 10) { nodes { key } }
             }

@@ -34,39 +34,35 @@ const nycRestaurants = require("./nyc-restaurants");
 const nycTattoos = require("./nyc-tattoos");
 const nycVenues = require("./nyc-venues");
 
-// Aggregate database IDs
-const databases = {
-  oura: oura.database,
-  strava: strava.database,
-  githubPersonal: githubPersonal.database,
-  githubWork: githubWork.database,
-  steam: steam.database,
-  wow: wow.database,
-  withings: withings.database,
-  bloodPressure: bloodPressure.database,
-  medications: medications.database,
-  supplements: supplements.database,
-  events: events.database,
-  trips: trips.database,
-  personalSummary: personalSummary.database,
-  workSummary: workSummary.database,
-  personalHabits: personalHabits.database,
-  personalMonthlyRecap: personalMonthlyRecap.database,
-  workMonthlyRecap: workMonthlyRecap.database,
-  relationships: relationships.database,
-  years: years.database,
-  months: months.database,
-  weeks: weeks.database,
-  dailyRecords: dailyRecords.database,
-  rocks: rocks.database,
-  linearTasks: linearTasks.database,
-  linearProjects: linearProjects.database,
-  linearProjectUpdates: linearProjectUpdates.database,
-  nycMuseums: nycMuseums.database,
-  nycRestaurants: nycRestaurants.database,
-  nycTattoos: nycTattoos.database,
-  nycVenues: nycVenues.database,
-};
+// Table IDs come from the Notion tables file (src/config/tables.js), one set
+// per year. `databases.<key>` is the CURRENT year's table (the year of
+// today's week) — for code with no record date, like `yarn pull`. Anything
+// that handles a dated record asks src/config/tables.js for that date's year.
+// A table the current year doesn't list throws instead of reading as unset;
+// only optional tables (Big Rocks) read as null.
+const tables = require("../tables");
+const DATABASE_KEYS = [
+  "oura", "strava", "githubPersonal", "githubWork", "steam", "wow",
+  "withings", "bloodPressure", "medications", "supplements", "events", "trips",
+  "personalSummary", "workSummary", "personalHabits", "personalMonthlyRecap",
+  "workMonthlyRecap", "relationships", "years", "months", "weeks",
+  "dailyRecords", "rocks", "linearTasks", "linearProjects",
+  "linearProjectUpdates",
+];
+const SHARED_KEYS = ["nycMuseums", "nycRestaurants", "nycTattoos", "nycVenues"];
+const databases = {};
+for (const key of DATABASE_KEYS) {
+  Object.defineProperty(databases, key, {
+    enumerable: true,
+    get: () => tables.tableId(key, tables.currentYear()),
+  });
+}
+for (const key of SHARED_KEYS) {
+  Object.defineProperty(databases, key, {
+    enumerable: true,
+    get: () => tables.sharedTableId(key),
+  });
+}
 
 // Aggregate properties
 const properties = {

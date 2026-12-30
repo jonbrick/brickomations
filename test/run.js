@@ -9,6 +9,18 @@
 const fs = require("fs");
 const path = require("path");
 
+// Tests never read the real Notion tables file: they use fake IDs for 2026
+// and 2027 (2027 has no Big Rocks, like the real one).
+process.env.NOTION_TABLES_FILE =
+  process.env.NOTION_TABLES_FILE_FOR_TESTS || path.join(__dirname, "fixtures", "notion-tables.json");
+
+// Tests never read or write the live data files (data/ is a symlink to them
+// in every checkout): the default data folder is one that doesn't exist.
+// Tests that need data build their own (test/helpers-year-fixture.js).
+process.env.BRICK_DATA_DIR = path.join(require("os").tmpdir(), "brick-tests-no-live-data");
+process.env.BRICK_VAULT_PERSONAL_DIR = path.join(require("os").tmpdir(), "brick-tests-no-vault");
+process.env.BRICK_PROJECTS_DIR = path.join(require("os").tmpdir(), "brick-tests-no-projects");
+
 const filter = process.argv[2] || "";
 const testDir = __dirname;
 

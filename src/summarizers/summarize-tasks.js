@@ -37,11 +37,10 @@ const { formatDate } = require("../utils/date");
  * @returns {Promise<Array>} Array of completed tasks
  */
 async function fetchCompletedTasks(startDate, endDate) {
-  const tasksDatabaseId = process.env.TASKS_DATABASE_ID;
-
-  if (!tasksDatabaseId) {
-    return [];
-  }
+  // Every year's Tasks table: a task's due date and its table's year can
+  // differ (a ticket carried into 2027 keeps its December due date). Only
+  // one row per ticket is ever Done, so nothing is counted twice.
+  const tasksTables = require("../config/tables").tableIdsAllYears("tasks");
 
   try {
     const collector = new NotionDatabase();
@@ -70,7 +69,10 @@ async function fetchCompletedTasks(startDate, endDate) {
       ],
     };
 
-    const tasks = await collector.queryDatabaseAll(tasksDatabaseId, filter);
+    const tasks = [];
+    for (const { id } of tasksTables) {
+      tasks.push(...(await collector.queryDatabaseAll(id, filter)));
+    }
 
     return tasks.map((task) => ({
       id: task.id,

@@ -21,7 +21,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_WORK_PRS_DATABASE_ID,
 
   properties: {
     prTitle: { name: "PR Title", type: "title", enabled: true },

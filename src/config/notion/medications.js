@@ -19,8 +19,6 @@
  * DB and the day relations, no code change.
  */
 
-const database = process.env.NOTION_MEDICATIONS_DATABASE_ID;
-
 const properties = {
   name: { name: "Name", type: "title", enabled: true },
   date: { name: "Date", type: "date", enabled: true },
@@ -54,7 +52,6 @@ const fieldMappings = {
 };
 
 module.exports = {
-  database,
   properties,
   fieldMappings,
 };

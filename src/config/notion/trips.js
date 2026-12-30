@@ -21,7 +21,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_TRIPS_DATABASE_ID,
 
   properties: {
     tripName: { name: "Trip Name", type: "title", enabled: true },

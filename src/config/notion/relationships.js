@@ -3,7 +3,6 @@
  * Used for matching interpersonal events to relationship category
  */
 module.exports = {
-  database: process.env.NOTION_RELATIONSHIPS_DATABASE_ID,
 
   properties: {
     name: { name: "Name", type: "title", enabled: true },

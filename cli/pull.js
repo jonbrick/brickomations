@@ -4,7 +4,10 @@
  * Fetches data from Notion and Google Calendar, writes to local JSON files
  *
  * Usage: yarn pull
- * Output: data/*.json
+ *        yarn pull --auto               # every section, years from the pull-years rule
+ *        yarn pull --auto --year=2026   # plan / summaries / retro / life for 2026 only
+ * Output: data/<year>/{plan,life,retro,summaries}.json (one folder per year),
+ *         data/{collected,calendar,nyc}.json (shared)
  */
 
 require("dotenv").config();
@@ -21,13 +24,15 @@ const { INTEGRATIONS, CALENDARS } = require("../src/config/unified-sources");
 const { delay } = require("../src/utils/async");
 const { createSpinner } = require("../src/utils/cli");
 const { blocksToMarkdown } = require("../src/utils/notion-content");
+const tables = require("../src/config/tables");
 
 const { readFileSyncRetry, writeFileSyncRetry } = require("../src/utils/fs-retry");
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = require("../src/utils/year-data").dataDir();
 const LOCAL_DIR = path.join(__dirname, "..", "local");
 const { findUnknownArgs } = require("../src/utils/cli-flags");
+const yearData = require("../src/utils/year-data");
 
-const ALLOWED_FLAGS = ["--auto"];
+const ALLOWED_FLAGS = ["--auto", "--year"];
 const unknownArgs = findUnknownArgs(process.argv.slice(2), ALLOWED_FLAGS);
 if (unknownArgs.length > 0) {
   console.error(
@@ -37,32 +42,41 @@ if (unknownArgs.length > 0) {
 }
 const autoMode = process.argv.includes("--auto");
 
+// Tables come from the tables file (src/config/tables.js). The NYC tables
+// are shared across years. Plan, retro, life and summaries are pulled one
+// year at a time, each into its own folder (data/<year>/, src/utils/year-data.js):
+// --year=YYYY pulls that year; otherwise the pull-years rule picks them (the
+// sync window's years, plus last year through Week 4 of the new year). The
+// collected (integration) data reads every year.
 const NYC_DATABASES = {
-  museums: { envVar: "NYC_MUSEUMS_DATABASE_ID", label: "Museums" },
-  restaurants: { envVar: "NYC_RESTAURANTS_DATABASE_ID", label: "Restaurants" },
-  tattoos: { envVar: "NYC_TATTOOS_DATABASE_ID", label: "Tattoos" },
-  venues: { envVar: "NYC_VENUES_DATABASE_ID", label: "Venues" },
+  museums: { sharedKey: "nycMuseums", label: "Museums" },
+  restaurants: { sharedKey: "nycRestaurants", label: "Restaurants" },
+  tattoos: { sharedKey: "nycTattoos", label: "Tattoos" },
+  venues: { sharedKey: "nycVenues", label: "Venues" },
 };
 
 const RETRO_DATABASES = {
-  personalWeekly: { envVar: "PERSONAL_WEEK_RETRO_DATABASE_ID", label: "Personal Week Retros" },
-  workWeekly: { envVar: "WORK_WEEK_RETRO_DATABASE_ID", label: "Work Week Retros" },
+  personalWeekly: { tableKey: "personalRetro", label: "Personal Week Retros" },
+  workWeekly: { tableKey: "workRetro", label: "Work Week Retros" },
 };
 
 const LIFE_DATABASES = {
-  goals: { envVar: "NOTION_GOALS_DATABASE_ID", label: "Goals" },
-  highLevelGoals: { envVar: "NOTION_HIGH_LEVEL_GOALS_DATABASE_ID", label: "High Level Goals" },
-  goalThemes: { envVar: "NOTION_GOAL_THEMES_DATABASE_ID", label: "Goal Themes" },
-  relationships: { envVar: "NOTION_RELATIONSHIPS_DATABASE_ID", label: "Relationships" },
-  tasks: { envVar: "TASKS_DATABASE_ID", label: "Tasks" },
-  habits: { envVar: "HABITS_WEEK_SUMMARY_DATABASE_ID", label: "Habits" },
-  habitsPlan: { envVar: "PERSONAL_WEEKS_PLAN_DATABASE_ID", label: "Personal Weeks Plan" },
-  workWeeksPlan: { envVar: "WORK_WEEKS_PLAN_DATABASE_ID", label: "Work Weeks Plan" },
-  personalMonthlyPlans: { envVar: "PERSONAL_MONTHLY_PLAN_DATABASE_ID", label: "Personal Monthly Plans" },
-  workMonthlyPlans: { envVar: "WORK_MONTHLY_PLAN_DATABASE_ID", label: "Work Monthly Plans" },
-  personalProjects: { envVar: "NOTION_PERSONAL_PROJECTS_DATABASE_ID", label: "Personal Projects" },
-  projectUpdates: { envVar: "NOTION_PROJECT_UPDATES_DATABASE_ID", label: "Project Updates" },
+  goals: { tableKey: "goals", label: "Goals" },
+  highLevelGoals: { tableKey: "highLevelGoals", label: "High Level Goals" },
+  goalThemes: { tableKey: "goalThemes", label: "Goal Themes" },
+  relationships: { tableKey: "relationships", label: "Relationships" },
+  tasks: { tableKey: "tasks", label: "Tasks" },
+  habits: { tableKey: "personalHabits", label: "Habits" },
+  habitsPlan: { tableKey: "personalWeeksPlan", label: "Personal Weeks Plan" },
+  workWeeksPlan: { tableKey: "workWeeksPlan", label: "Work Weeks Plan" },
+  personalMonthlyPlans: { tableKey: "personalMonthlyPlan", label: "Personal Monthly Plans" },
+  workMonthlyPlans: { tableKey: "workMonthlyPlan", label: "Work Monthly Plans" },
+  personalProjects: { tableKey: "projects", label: "Personal Projects" },
+  projectUpdates: { tableKey: "projectUpdates", label: "Project Updates" },
 };
+
+/** The current year's table for a key (throws when not listed; rocks → null). */
+const yearTable = (key, year) => tables.tableId(key, year);
 
 // Ensure directories exist
 function ensureDir(dir) {
@@ -144,10 +158,10 @@ function extractAllProperties(page) {
 
 // --- Pull functions ---
 
-async function pullPlanData(spinner) {
+async function pullPlanData(spinner, year) {
   const now = new Date().toISOString();
   const plan = {
-    _meta: { pulledAt: now, year: new Date().getFullYear() },
+    _meta: { pulledAt: now, year },
     weeks: [],
     months: [],
     rocks: [],
@@ -156,8 +170,8 @@ async function pullPlanData(spinner) {
   };
 
   // Pull Weeks
-  const weeksDbId = process.env.WEEKS_DATABASE_ID;
-  if (weeksDbId) {
+  const weeksDbId = yearTable("weeks", year);
+  {
     spinner.start("Pulling weeks...");
     const pages = await db.queryDatabaseAll(weeksDbId);
     plan.weeks = pages.map((page) => {
@@ -169,8 +183,8 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Months
-  const monthsDbId = process.env.MONTHS_DATABASE_ID;
-  if (monthsDbId) {
+  const monthsDbId = yearTable("months", year);
+  {
     spinner.start("Pulling months...");
     const pages = await db.queryDatabaseAll(monthsDbId);
     plan.months = pages.map(extractAllProperties);
@@ -179,8 +193,11 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Rocks
-  const rocksDbId = process.env.NOTION_ROCKS_DATABASE_ID;
-  if (rocksDbId) {
+  // Optional: 2027 has no Big Rocks table. Said out loud, not skipped silently.
+  const rocksDbId = yearTable("rocks", year);
+  if (!rocksDbId) {
+    console.log(`  ⊘ rocks: the ${year} tables list no Big Rocks table`);
+  } else {
     spinner.start("Pulling rocks...");
     const pages = await db.queryDatabaseAll(rocksDbId);
     plan.rocks = pages.map(extractAllProperties);
@@ -189,8 +206,8 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Events
-  const eventsDbId = process.env.NOTION_EVENTS_DATABASE_ID;
-  if (eventsDbId) {
+  const eventsDbId = yearTable("events", year);
+  {
     spinner.start("Pulling events...");
     const pages = await db.queryDatabaseAll(eventsDbId);
     plan.events = pages.map(extractAllProperties);
@@ -199,8 +216,8 @@ async function pullPlanData(spinner) {
   }
 
   // Pull Trips
-  const tripsDbId = process.env.NOTION_TRIPS_DATABASE_ID;
-  if (tripsDbId) {
+  const tripsDbId = yearTable("trips", year);
+  {
     spinner.start("Pulling trips...");
     const pages = await db.queryDatabaseAll(tripsDbId);
     plan.trips = pages.map(extractAllProperties);
@@ -208,12 +225,8 @@ async function pullPlanData(spinner) {
     await delay(config.sources.rateLimits.notion.backoffMs);
   }
 
-  ensureDir(DATA_DIR);
-  writeFileSyncRetry(
-    path.join(DATA_DIR, "plan.json"),
-    JSON.stringify(plan, null, 2)
-  );
-  console.log("✅ data/plan.json written");
+  yearData.save("plan.json", plan, { year });
+  console.log(`✅ data/${year}/plan.json written`);
 
   return plan;
 }
@@ -223,10 +236,8 @@ async function pullNycData(spinner) {
   const nyc = { _meta: { pulledAt: now } };
 
   for (const [key, dbConfig] of Object.entries(NYC_DATABASES)) {
-    const dbId = process.env[dbConfig.envVar];
-    if (!dbId) continue;
-
     try {
+      const dbId = tables.sharedTableId(dbConfig.sharedKey);
       spinner.start(`Pulling ${dbConfig.label}...`);
       const pages = await db.queryDatabaseAll(dbId);
       nyc[key] = pages.map(extractAllProperties);
@@ -248,15 +259,13 @@ async function pullNycData(spinner) {
   return nyc;
 }
 
-async function pullRetroData(spinner) {
+async function pullRetroData(spinner, year) {
   const now = new Date().toISOString();
-  const retro = { _meta: { pulledAt: now } };
+  const retro = { _meta: { pulledAt: now, year } };
 
   for (const [key, dbConfig] of Object.entries(RETRO_DATABASES)) {
-    const dbId = process.env[dbConfig.envVar];
-    if (!dbId) continue;
-
     try {
+      const dbId = yearTable(dbConfig.tableKey, year);
       spinner.start(`Pulling ${dbConfig.label}...`);
       const pages = await db.queryDatabaseAll(dbId);
       retro[key] = pages.map(extractAllProperties);
@@ -268,19 +277,15 @@ async function pullRetroData(spinner) {
     }
   }
 
-  ensureDir(DATA_DIR);
-  writeFileSyncRetry(
-    path.join(DATA_DIR, "retro.json"),
-    JSON.stringify(retro, null, 2)
-  );
-  console.log("✅ data/retro.json written");
+  yearData.save("retro.json", retro, { year });
+  console.log(`✅ data/${year}/retro.json written`);
 
   return retro;
 }
 
-async function pullLifeData(spinner) {
+async function pullLifeData(spinner, year) {
   const now = new Date().toISOString();
-  const life = { _meta: { pulledAt: now } };
+  const life = { _meta: { pulledAt: now, year } };
 
   // Load existing life.json up front so a failed sub-query can preserve prior
   // data rather than wiping it — mirrors pullCollectedData / pullCalendar. This
@@ -288,31 +293,21 @@ async function pullLifeData(spinner) {
   // cache below, forcing a full body re-fetch of every task on the next run,
   // which blows the pull step's wall-clock timeout. A transient Notion query
   // failure must not clobber good data. Also reused as the delta baseline.
-  const existingLifePath = path.join(DATA_DIR, "life.json");
+  // The baseline is this year's own file (data/<year>/life.json), never another year's.
   let existingLife = null;
   try {
-    if (fs.existsSync(existingLifePath)) {
-      existingLife = JSON.parse(readFileSyncRetry(existingLifePath, "utf-8"));
+    if (yearData.exists("life.json", year)) {
+      existingLife = yearData.load("life.json", { year });
     }
   } catch {
     existingLife = null;
   }
 
   for (const [key, dbConfig] of Object.entries(LIFE_DATABASES)) {
-    const dbId = process.env[dbConfig.envVar];
-    if (!dbId) {
-      // No env var on this machine — preserve the bucket another machine may
-      // have pulled (mirrors the error path below) and say so; a silent skip
-      // both drops the bucket from life.json and reads as a successful pull.
-      const preserved = Array.isArray(existingLife?.[key]) ? existingLife[key] : null;
-      if (preserved) life[key] = preserved;
-      spinner.stop(
-        `  ⊘ ${dbConfig.label}: env var ${dbConfig.envVar} not set${preserved ? ` (kept ${preserved.length} existing)` : ""}`
-      );
-      continue;
-    }
-
+    // A table missing from the tables file throws inside the try: the error
+    // path below keeps the existing bucket and says so (never a silent skip).
     try {
+      const dbId = yearTable(dbConfig.tableKey, year);
       spinner.start(`Pulling ${dbConfig.label}...`);
       const pages = await db.queryDatabaseAll(dbId);
       life[key] = pages.map(extractAllProperties);
@@ -392,12 +387,8 @@ async function pullLifeData(spinner) {
   // Project-update bodies are the post itself — the point of the row.
   await attachBodies(spinner, life, existingLife, "projectUpdates", "Project update bodies");
 
-  ensureDir(DATA_DIR);
-  writeFileSyncRetry(
-    path.join(DATA_DIR, "life.json"),
-    JSON.stringify(life, null, 2)
-  );
-  console.log("✅ data/life.json written");
+  yearData.save("life.json", life, { year });
+  console.log(`✅ data/${year}/life.json written`);
 
   return life;
 }
@@ -551,7 +542,6 @@ async function pullCollectedData(spinner, startDate, endDate) {
     // pulling it again would duplicate every row (WoW shares Steam's DB).
     return (
       integration.databaseConfig &&
-      config.notion.databases[id] &&
       !integration.sharesDatabaseWith
     );
   });
@@ -585,10 +575,10 @@ async function pullCollectedData(spinner, startDate, endDate) {
   return collected;
 }
 
-async function pullSummaries(spinner) {
+async function pullSummaries(spinner, year) {
   const now = new Date().toISOString();
   const summaries = {
-    _meta: { pulledAt: now },
+    _meta: { pulledAt: now, year },
     personalWeekly: [],
     workWeekly: [],
     personalMonthlyRecap: [],
@@ -596,8 +586,8 @@ async function pullSummaries(spinner) {
   };
 
   // Personal weekly summaries
-  const personalSummaryDbId = process.env.PERSONAL_WEEK_SUMMARY_DATABASE_ID;
-  if (personalSummaryDbId) {
+  const personalSummaryDbId = yearTable("personalSummary", year);
+  {
     spinner.start("Pulling personal weekly summaries...");
     const pages = await db.queryDatabaseAll(personalSummaryDbId);
     summaries.personalWeekly = pages.map(extractAllProperties);
@@ -608,8 +598,8 @@ async function pullSummaries(spinner) {
   }
 
   // Work weekly summaries
-  const workSummaryDbId = process.env.WORK_WEEK_SUMMARY__DATABASE_ID;
-  if (workSummaryDbId) {
+  const workSummaryDbId = yearTable("workSummary", year);
+  {
     spinner.start("Pulling work weekly summaries...");
     const pages = await db.queryDatabaseAll(workSummaryDbId);
     summaries.workWeekly = pages.map(extractAllProperties);
@@ -618,8 +608,8 @@ async function pullSummaries(spinner) {
   }
 
   // Personal monthly recaps
-  const personalRecapDbId = process.env.PERSONAL_MONTHLY_RECAP_DATABASE_ID;
-  if (personalRecapDbId) {
+  const personalRecapDbId = yearTable("personalMonthlyRecap", year);
+  {
     spinner.start("Pulling personal monthly recaps...");
     const pages = await db.queryDatabaseAll(personalRecapDbId);
     summaries.personalMonthlyRecap = pages.map(extractAllProperties);
@@ -630,8 +620,8 @@ async function pullSummaries(spinner) {
   }
 
   // Work monthly recaps
-  const workRecapDbId = process.env.WORK_MONTHLY_RECAP_DATABASE_ID;
-  if (workRecapDbId) {
+  const workRecapDbId = yearTable("workMonthlyRecap", year);
+  {
     spinner.start("Pulling work monthly recaps...");
     const pages = await db.queryDatabaseAll(workRecapDbId);
     summaries.workMonthlyRecap = pages.map(extractAllProperties);
@@ -641,12 +631,8 @@ async function pullSummaries(spinner) {
     await delay(config.sources.rateLimits.notion.backoffMs);
   }
 
-  ensureDir(DATA_DIR);
-  writeFileSyncRetry(
-    path.join(DATA_DIR, "summaries.json"),
-    JSON.stringify(summaries, null, 2)
-  );
-  console.log("✅ data/summaries.json written");
+  yearData.save("summaries.json", summaries, { year });
+  console.log(`✅ data/${year}/summaries.json written`);
 
   return summaries;
 }
@@ -1117,8 +1103,9 @@ function generateNycViewerHtml() {
 </html>`;
 }
 
-function generateHtmlViews() {
-  // Plan viewer (source template in src/viewers/plan.html)
+function generateHtmlViews(years = []) {
+  // Plan viewer (source template in src/viewers/plan.html). It picks its
+  // year from ?year=YYYY, else the year of today's week.
   ensureDir(path.join(LOCAL_DIR, "plan"));
   fs.copyFileSync(
     path.join(__dirname, "..", "src", "viewers", "plan.html"),
@@ -1130,13 +1117,6 @@ function generateHtmlViews() {
   writeFileSyncRetry(
     path.join(LOCAL_DIR, "collected", "index.html"),
     generateDataViewerHtml("Collected Data", "../../data/collected.json")
-  );
-
-  // Summaries viewer
-  ensureDir(path.join(LOCAL_DIR, "summaries"));
-  writeFileSyncRetry(
-    path.join(LOCAL_DIR, "summaries", "index.html"),
-    generateDataViewerHtml("Summaries & Recaps", "../../data/summaries.json")
   );
 
   // Calendar viewer
@@ -1153,19 +1133,20 @@ function generateHtmlViews() {
     generateNycViewerHtml()
   );
 
-  // Retro viewer
-  ensureDir(path.join(LOCAL_DIR, "retro"));
-  writeFileSyncRetry(
-    path.join(LOCAL_DIR, "retro", "index.html"),
-    generateDataViewerHtml("Retro Data", "../../data/retro.json")
-  );
-
-  // Life viewer
-  ensureDir(path.join(LOCAL_DIR, "life"));
-  writeFileSyncRetry(
-    path.join(LOCAL_DIR, "life", "index.html"),
-    generateDataViewerHtml("Life Data", "../../data/life.json")
-  );
+  // Year-file viewers: one per year, local/<year>/<section>/index.html
+  for (const year of years) {
+    for (const [section, title] of [
+      ["summaries", "Summaries & Recaps"],
+      ["retro", "Retro Data"],
+      ["life", "Life Data"],
+    ]) {
+      ensureDir(path.join(LOCAL_DIR, String(year), section));
+      writeFileSyncRetry(
+        path.join(LOCAL_DIR, String(year), section, "index.html"),
+        generateDataViewerHtml(`${year} ${title}`, `../../../data/${year}/${section}.json`)
+      );
+    }
+  }
 
   console.log("✅ local/ HTML views updated");
 }
@@ -1266,13 +1247,28 @@ async function main() {
     }
   }
 
+  // Which years the year files are pulled for (plan, summaries, retro, life).
+  const yearFlag = yearData.parseYearFlag(process.argv);
+  let years;
+  if (yearFlag !== null) {
+    years = [yearFlag];
+  } else {
+    const picked = yearData.pullYears();
+    years = picked.years;
+    for (const s of picked.skipped) console.log(`  ⊘ ${s.year}: ${s.reason}, not pulled`);
+  }
+  const yearSections = ["plan", "summaries", "retro", "life"].filter((s) => sections.includes(s));
+  if (yearSections.length > 0) console.log(`Years: ${years.join(", ")}\n`);
+
   const spinner = createSpinner("Pulling...");
   let hasErrors = false;
 
   try {
     if (sections.includes("plan")) {
-      console.log("\nPulling plan data...");
-      await pullPlanData(spinner);
+      for (const year of years) {
+        console.log(`\nPulling ${year} plan data...`);
+        await pullPlanData(spinner, year);
+      }
     }
 
     if (sections.includes("collected")) {
@@ -1281,8 +1277,10 @@ async function main() {
     }
 
     if (sections.includes("summaries")) {
-      console.log("\nPulling summaries...");
-      await pullSummaries(spinner);
+      for (const year of years) {
+        console.log(`\nPulling ${year} summaries...`);
+        await pullSummaries(spinner, year);
+      }
     }
 
     let calendarResult;
@@ -1298,18 +1296,22 @@ async function main() {
     }
 
     if (sections.includes("retro")) {
-      console.log("\nPulling retro data...");
-      await pullRetroData(spinner);
+      for (const year of years) {
+        console.log(`\nPulling ${year} retro data...`);
+        await pullRetroData(spinner, year);
+      }
     }
 
     if (sections.includes("life")) {
-      console.log("\nPulling life data...");
-      await pullLifeData(spinner);
+      for (const year of years) {
+        console.log(`\nPulling ${year} life data...`);
+        await pullLifeData(spinner, year);
+      }
     }
 
     // Generate HTML views
     console.log("");
-    generateHtmlViews();
+    generateHtmlViews(yearData.yearsOnDisk());
 
     if (hasErrors) {
       console.log("\n⚠️  Pull complete (calendar auth errors — run: yarn tokens:setup)\n");

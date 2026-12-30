@@ -172,16 +172,18 @@ async function aggregateCalendarDataForWeek(
     // Fetch relationships context for interpersonal matching (personal recap only)
     let relationshipsContext = null;
     if (recapType === "personal") {
+      // The week's own year picks the Relationships table. A year that
+      // doesn't list one stops the run (no quiet skip).
+      const relationshipsDbId = require("../config/tables").tableId("relationships", year);
       try {
         const NotionDatabase = require("../databases/NotionDatabase");
-        const relationshipsDbId = config.notion.databases.relationships;
 
-        if (relationshipsDbId) {
+        {
           const relationshipsDb = new NotionDatabase();
           const relationshipsProps = config.notion.properties.relationships;
 
           // Find current week's Personal Summary page to get its ID
-          const summaryRepo = new SummaryDatabase(recapType);
+          const summaryRepo = new SummaryDatabase(recapType, year);
           const weekSummary = await summaryRepo.findWeekSummary(
             weekNumber,
             year,
@@ -308,7 +310,7 @@ async function aggregateCalendarDataForWeek(
     }
 
     // Find or get week summary record
-    const summaryRepo = new SummaryDatabase(recapType);
+    const summaryRepo = new SummaryDatabase(recapType, year);
     const weekSummary = await summaryRepo.findWeekSummaryForWrite(
       weekNumber,
       year,
@@ -326,7 +328,7 @@ async function aggregateCalendarDataForWeek(
 
     // Also write to Personal Habits DB if this is a personal summary
     if (recapType === "personal") {
-      const habitsRepo = new SummaryDatabase("personalHabits");
+      const habitsRepo = new SummaryDatabase("personalHabits", year);
       const habitsWeekSummary = await habitsRepo.findWeekSummaryForWrite(
         weekNumber,
         year,

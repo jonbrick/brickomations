@@ -5,7 +5,7 @@
  *
  * The Linear → Notion collector: upserts assigned issues (scoped to the
  * LINEAR_PROJECT_TEAM_KEYS teams) and in-scope projects (any state) into
- * the shared 2026 Tasks and 2026 Projects DBs, so Notion is the one
+ * each year's Tasks and Projects tables, so Notion is the one
  * holistic layer for phone-side retro/planning. Project scope: every
  * project whose only team is a whole-team key (PD), plus any other
  * configured-team project Jon leads (DE).
@@ -28,8 +28,8 @@
  * has succeeded; any error pings the heartbeat as failed and exits 1.
  *
  * Also upserts every project-update post (any author) on those in-scope
- * projects into the 📣 2026 Project Updates DB (one row per post, related
- * to its 2026 Projects row) — last 14 days on a scheduled run; `yarn pull`
+ * projects into each year's 📣 Project Updates table (one row per post, related
+ * to the same year's Projects row) — last 14 days on a scheduled run; `yarn pull`
  * brings them down to data/life.json (`projectUpdates`).
  *
  * Usage: yarn pull:linear [--dry-run] [--tasks-only | --updates-only]
@@ -40,7 +40,7 @@
  * (creates/updates/gone), and writes nothing — no Notion writes, no
  * heartbeat ping.
  *
- * --tasks-only runs just the assigned-issues → Notion 2026 Tasks leg: no
+ * --tasks-only runs just the assigned-issues → Notion Tasks leg: no
  * projects sync, no team-roster/comments/project-updates fetch, no
  * data/linearTeam.json write (iCloud-safe from the MacBook), and no
  * heartbeat ping — the
@@ -52,7 +52,7 @@
  * projects are read to scope and relate the posts, never written): no
  * tasks or projects sync, no team cache write, no heartbeat ping. The
  * backfill / test path: `yarn pull:linear --updates-only
- * --updates-since=2026-01-01`. A post on a project the 2026 Projects DB
+ * --updates-since=2026-01-01`. A post on a project the Projects tables
  * doesn't have yet lands with an empty relation — the next full pull
  * fills it.
  *
@@ -110,7 +110,7 @@ const PROJECT_UPDATE_WINDOW_DAYS = 90;
 // never touched, so this only bounds how late an edit in Linear still
 // reaches Notion; posts are never future-dated. --updates-since widens it.
 const PROJECT_UPDATES_SYNC_DAYS = 14;
-// Teams whose projects all come into 2026 Projects — but only projects
+// Teams whose projects all come into the Projects tables — but only projects
 // owned by these teams alone; a cross-team project that merely lists PD is
 // another team's work. Any other LINEAR_PROJECT_TEAM_KEYS team (DE) only
 // contributes the projects Jon leads.
@@ -209,24 +209,23 @@ function pingHeartbeat(status, message) {
 // --- Week Number derivation ---
 
 /**
- * Load the 2026 Weeks cache from plan.json. Weeks run Sunday–Saturday;
- * canonical source is the Notion Weeks DB (refreshed by yarn pull).
+ * Every listed year's weeks, from each year's Weeks table (not plan.json,
+ * which holds one year): Fri 2027-01-01 finds 2026's Week 53, Sun
+ * 2027-01-03 finds 2027's Week 1. Weeks run Sunday–Saturday.
  */
-function loadWeeks() {
-  const p = path.join(DATA_DIR, "plan.json");
-  if (!fs.existsSync(p)) {
-    throw new Error(
-      `Required data file missing: ${p}. Run \`yarn pull\` first — Week Number derivation needs the Weeks cache.`
-    );
+async function loadWeeks() {
+  const NotionDatabase = require("../src/databases/NotionDatabase");
+  const tables = require("../src/config/tables");
+  const { weekPagesForYear, toWeek } = require("../src/utils/week-rows");
+  const db = new NotionDatabase();
+  const weeks = [];
+  for (const year of tables.listedYears()) {
+    for (const page of await weekPagesForYear(db, year)) {
+      const w = toWeek(page);
+      if (w && Number.isInteger(w.number)) weeks.push({ number: w.number, start: w.start, end: w.end, year });
+    }
   }
-  const plan = JSON.parse(readFileSyncRetry(p, "utf8"));
-  return (plan.weeks || [])
-    .map((w) => ({
-      number: parseInt(String(w.Week || "").replace(/^Week\s*/, ""), 10),
-      start: w["Date Range (SET)"],
-      end: w["Date Range (SET) End"],
-    }))
-    .filter((w) => Number.isInteger(w.number) && w.start && w.end);
+  return weeks;
 }
 
 /** "Week 28" (non-padded, matching Notion task values) or "" when undated / out of range. */
@@ -239,7 +238,7 @@ function weekNumberFor(dueDate, weeks) {
 // --- Record shaping ---
 
 /**
- * Slim record for the Notion 2026 Projects upsert — only the fields the
+ * Slim record for the Notion Projects upsert — only the fields the
  * sync writes. Linear ID is the project UUID — projects have no
  * DSGN-123-style identifier.
  */
@@ -263,6 +262,10 @@ function toProjectRecord(node) {
     // A Linear project belongs to a teams *list* — kept whole so the sync
     // can seed Work Category from the first mapped key.
     Teams: (node.teams?.nodes || []).map((t) => t.key),
+    // When the project finished — a finished project with no Notion row in
+    // any year goes to the year of this date.
+    "Completed At": node.completedAt || "",
+    "Canceled At": node.canceledAt || "",
   };
 }
 
@@ -375,7 +378,7 @@ function toProjectUpdateRecord(node, weeks, viewerEmail) {
 }
 
 /**
- * One project-update post, for the 📣 2026 Project Updates upsert. Date
+ * One project-update post, for the 📣 Project Updates upsert. Date
  * is the NY-local post date (a late-evening post belongs to the day it was
  * written); Changes is Linear's diff list on the post.
  */
@@ -394,7 +397,7 @@ function toProjectUpdateSyncRecord(node) {
   };
 }
 
-/** The 2026 Projects scope rule — see WHOLE_TEAM_KEYS. */
+/** The Projects scope rule — see WHOLE_TEAM_KEYS. */
 function inProjectScope(node, viewerId, teamKeys) {
   const keys = (node.teams?.nodes || []).map((t) => t.key);
   if (keys.length > 0 && keys.every((k) => WHOLE_TEAM_KEYS.includes(k))) {
@@ -439,15 +442,16 @@ function logUpdatesPlan(sync) {
   console.log(
     `\n[dry-run] project updates plan: ${sync.created} create, ` +
       `${sync.updated} update, ${sync.unchanged} unchanged` +
-      (sync.unlinked ? `, ${sync.unlinked} without a 2026 Projects row` : "")
+      (sync.unlinked ? `, ${sync.unlinked} saved with the project link empty` : "")
   );
   for (const action of sync.actions) console.log(`  ${action}`);
+  for (const warning of sync.warnings || []) console.log(warning);
 }
 
 function updatesSummary(sync) {
   return (
     `${sync.created} created, ${sync.updated} updated, ${sync.unchanged} unchanged` +
-    (sync.unlinked ? `, ${sync.unlinked} without a 2026 Projects row` : "")
+    (sync.unlinked ? `, ${sync.unlinked} saved with the project link empty` : "")
   );
 }
 
@@ -457,17 +461,17 @@ async function runUpdatesOnly(linear, viewer, teamKeys) {
   const updates = await fetchProjectUpdates(linear, projects);
   if (DRY_RUN) {
     logUpdatesPlan(
-      await step("Planning Notion 2026 Project Updates sync...", () =>
+      await step("Planning Notion Project Updates sync...", () =>
         syncLinearProjectUpdates(updates, { dryRun: true })
       )
     );
     console.log("\n[dry-run] nothing written");
     return;
   }
-  const sync = await step("Syncing Notion 2026 Project Updates...", () =>
+  const sync = await step("Syncing Notion Project Updates...", () =>
     syncLinearProjectUpdates(updates)
   );
-  console.log(`✅ Notion 2026 Project Updates synced (${updatesSummary(sync)})`);
+  console.log(`✅ Notion Project Updates synced (${updatesSummary(sync)})`);
   console.log("[updates-only] skipped: tasks, projects sync, team cache, heartbeat");
 }
 
@@ -517,15 +521,11 @@ async function main() {
     );
   }
 
-  // Checked before any write: a missing ID must not leave tasks and
+  // Checked before any write: a missing table must not leave tasks and
   // projects synced and the updates leg silently absent.
-  if (!TASKS_ONLY && !process.env.NOTION_PROJECT_UPDATES_DATABASE_ID) {
-    throw new Error(
-      "NOTION_PROJECT_UPDATES_DATABASE_ID is required (Notion database ID of 📣 2026 Project Updates)"
-    );
-  }
+  if (!TASKS_ONLY) require("../src/config/tables").tableIdsAllYears("projectUpdates");
 
-  const weeks = loadWeeks();
+  const weeks = await loadWeeks();
   const linear = new LinearService();
 
   const viewer = await step("Authenticating with Linear...", () =>
@@ -650,26 +650,26 @@ async function main() {
   });
 
   if (DRY_RUN) {
-    const sync = await step("Planning Notion 2026 Tasks sync...", () =>
+    const sync = await step("Planning Notion Tasks sync...", () =>
       syncLinearTasks(tasks, { dryRun: true })
     );
     console.log(
       `\n[dry-run] tasks plan: ${sync.created} create, ${sync.updated} update, ` +
-        `${sync.gone} gone, ${sync.unchanged} unchanged`
+        `${sync.gone} gone, ${sync.retired} older-year rows → Gone, ${sync.unchanged} unchanged`
     );
     for (const action of sync.actions) console.log(`  ${action}`);
     if (!TASKS_ONLY) {
-      const projectSync = await step("Planning Notion 2026 Projects sync...", () =>
+      const projectSync = await step("Planning Notion Projects sync...", () =>
         syncLinearProjects(projects, { dryRun: true })
       );
       console.log(
         `\n[dry-run] projects plan: ${projectSync.created} create, ` +
-          `${projectSync.updated} update, ${projectSync.gone} gone, ` +
+          `${projectSync.updated} update, ${projectSync.gone} gone, ${projectSync.retired} older-year rows → Gone, ` +
           `${projectSync.unchanged} unchanged`
       );
       for (const action of projectSync.actions) console.log(`  ${action}`);
       logUpdatesPlan(
-        await step("Planning Notion 2026 Project Updates sync...", () =>
+        await step("Planning Notion Project Updates sync...", () =>
           syncLinearProjectUpdates(projectUpdatesToSync, { dryRun: true })
         )
       );
@@ -691,15 +691,15 @@ async function main() {
     );
   }
 
-  // Linear → Notion: upsert issues into the shared 2026 Tasks DB so Notion
+  // Linear → Notion: upsert issues into each year's Tasks table so Notion
   // is the one holistic layer for phone-side retro/planning. Upsert on
   // Linear ID; absent issues marked 🫥 Gone (settled rows left alone).
-  const sync = await step("Syncing Notion 2026 Tasks...", () =>
+  const sync = await step("Syncing Notion Tasks...", () =>
     syncLinearTasks(tasks)
   );
   console.log(
-    `✅ Notion 2026 Tasks synced (${sync.created} created, ${sync.updated} updated, ` +
-      `${sync.gone} marked gone, ${sync.unchanged} unchanged)`
+    `✅ Notion Tasks synced (${sync.created} created, ${sync.updated} updated, ` +
+      `${sync.gone} marked gone, ${sync.retired} older-year rows → Gone, ${sync.unchanged} unchanged)`
   );
 
   if (TASKS_ONLY) {
@@ -707,21 +707,21 @@ async function main() {
     return;
   }
 
-  const projectSync = await step("Syncing Notion 2026 Projects...", () =>
+  const projectSync = await step("Syncing Notion Projects...", () =>
     syncLinearProjects(projects)
   );
   console.log(
-    `✅ Notion 2026 Projects synced (${projectSync.created} created, ` +
-      `${projectSync.updated} updated, ${projectSync.gone} marked gone, ` +
+    `✅ Notion Projects synced (${projectSync.created} created, ` +
+      `${projectSync.updated} updated, ${projectSync.gone} marked gone, ${projectSync.retired} older-year rows → Gone, ` +
       `${projectSync.unchanged} unchanged)`
   );
 
   // After the projects leg, so a post on a newly synced project finds its
-  // 2026 Projects row for the relation.
-  const updateSync = await step("Syncing Notion 2026 Project Updates...", () =>
+  // Projects row (same year) for the relation.
+  const updateSync = await step("Syncing Notion Project Updates...", () =>
     syncLinearProjectUpdates(projectUpdatesToSync)
   );
-  console.log(`✅ Notion 2026 Project Updates synced (${updatesSummary(updateSync)})`);
+  console.log(`✅ Notion Project Updates synced (${updatesSummary(updateSync)})`);
 
   pingHeartbeat(
     "ok",

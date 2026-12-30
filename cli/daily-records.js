@@ -15,7 +15,11 @@
  *   Date           date       2026-08-22 — one row per day; the date is the identity
  *   Source         rich_text  vault-relative note path
  *   Synced         date       when the mirror last wrote this row's body
- *   ⏰ 2026 Weeks  relation   the week containing the date (from data/plan.json)
+ *   ⏰ <year> Weeks relation  the week containing the date, from that year's
+ *                            Weeks table
+ *
+ * Each date goes to its own year's Daily Records table (the year follows the
+ * week: Fri 2027-01-01 is 2026, Sun 2027-01-03 is 2027).
  *
  * Mirror-on-change: a row is created with the body on first sight; after that
  * the body is re-uploaded only when the note file's mtime is newer than the
@@ -43,14 +47,15 @@ const os = require("os");
 const config = require("../src/config");
 const NotionDatabase = require("../src/databases/NotionDatabase");
 const { delay } = require("../src/utils/async");
+const tables = require("../src/config/tables");
+const { findWeekRow } = require("../src/utils/week-rows");
 
 const VAULT_DIR = path.join(os.homedir(), "projects", "brickocampus");
-const DATA_DIR = path.join(os.homedir(), "projects", "brickomations", "data");
 
-// Rolls each year with the Weeks DB (generate-year recreates it as "⏰ 2027
-// Weeks" etc.); the create call fails loud on an unknown property name, so a
-// stale name can't write a bad row.
-const WEEKS_RELATION_PROPERTY = "⏰ 2026 Weeks";
+// The relation's real name carries the year ("⏰ 2027 Weeks"); the create
+// call fails loud on an unknown property name, so a wrong one can't write a
+// bad row.
+const WEEKS_RELATION_BASE = "⏰ Weeks";
 
 // Notion caps a rich_text payload at 2000 chars; chunk under it so a block
 // boundary never lands mid-word on the limit itself.
@@ -83,14 +88,6 @@ function addDays(dateISO, n) {
   const d = new Date(`${dateISO}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
-}
-
-function readJson(filename) {
-  const p = path.join(DATA_DIR, filename);
-  if (!fs.existsSync(p)) {
-    throw new Error(`Required data file missing: ${p}. Run \`yarn sync\` first.`);
-  }
-  return JSON.parse(fs.readFileSync(p, "utf8"));
 }
 
 // Find the daily note for a YYYY-MM-DD date (filename carries the weekday).
@@ -172,7 +169,9 @@ async function replaceBody(client, pageId, blocks) {
 
 /** Returns "created" | "updated" | "fresh" | "skipped".
  *  force = re-mirror regardless of freshness + fail loud on a missing note. */
-async function mirrorDay(db, databaseId, plan, dateISO, { force, dryRun }) {
+async function mirrorDay(db, dateISO, { force, dryRun }) {
+  const year = tables.yearOf(dateISO);
+  const databaseId = tables.tableId("dailyRecords", year);
   const notePath = resolveNote(dateISO);
   if (!notePath) {
     if (force) throw new Error(`No daily note found for ${dateISO}`);
@@ -187,10 +186,14 @@ async function mirrorDay(db, databaseId, plan, dateISO, { force, dryRun }) {
   const source = path.relative(VAULT_DIR, notePath);
   const syncedNow = { Synced: { date: { start: new Date().toISOString() } } };
 
-  const existing = await db.queryDatabase(databaseId, {
-    property: "Date",
-    date: { equals: dateISO },
-  });
+  // An existing row is looked for in every year's table, so a day already
+  // mirrored into the other year's table is updated there, not duplicated.
+  const existing = [];
+  for (const { id } of tables.tableIdsAllYears("dailyRecords")) {
+    existing.push(
+      ...(await db.queryDatabase(id, { property: "Date", date: { equals: dateISO } }))
+    );
+  }
 
   if (existing.length > 0) {
     const page = existing[0];
@@ -211,18 +214,14 @@ async function mirrorDay(db, databaseId, plan, dateISO, { force, dryRun }) {
     return "updated";
   }
 
-  // New row. Week relation target comes from the plan.json snapshot
-  // (refreshed by the pull step earlier in the same sync run).
-  const week = (plan.weeks || []).find(
-    (w) => dateISO >= w["Date Range (SET)"] && dateISO <= w["Date Range (SET) End"]
-  );
-  if (!week || !week._notionId) {
-    throw new Error(`No week covering ${dateISO} in plan.json. Run \`yarn sync\` first.`);
-  }
+  // New row. Week relation target: the date's row in its own year's Weeks
+  // table (throws when none covers it).
+  const week = await findWeekRow(db, dateISO);
+  const weeksRelation = tables.col(WEEKS_RELATION_BASE, year);
 
   if (dryRun) {
     console.log(
-      `[daily-records] ${dateISO}: DRY RUN — would create "${dayTitle}" (${week.Week}, ${blocks.length} blocks)`
+      `[daily-records] ${dateISO}: DRY RUN — would create "${dayTitle}" in ${year} Daily Records (${week.title}, ${blocks.length} blocks)`
     );
     return "created";
   }
@@ -234,7 +233,7 @@ async function mirrorDay(db, databaseId, plan, dateISO, { force, dryRun }) {
       Date: { date: { start: dateISO } },
       Source: { rich_text: [{ text: { content: source } }] },
       ...syncedNow,
-      [WEEKS_RELATION_PROPERTY]: { relation: [{ id: week._notionId }] },
+      [weeksRelation]: { relation: [{ id: week.id }] },
     },
     children: blocks.slice(0, BLOCKS_PER_CALL),
   });
@@ -243,7 +242,7 @@ async function mirrorDay(db, databaseId, plan, dateISO, { force, dryRun }) {
     await appendBody(db.client, page.id, blocks.slice(BLOCKS_PER_CALL));
   }
 
-  console.log(`[daily-records] ${dateISO}: created (${week.Week}, ${blocks.length} blocks)`);
+  console.log(`[daily-records] ${dateISO}: created in ${year} (${week.title}, ${blocks.length} blocks)`);
   return "created";
 }
 
@@ -251,13 +250,6 @@ async function mirrorDay(db, databaseId, plan, dateISO, { force, dryRun }) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-
-  const databaseId = config.notion.databases.dailyRecords;
-  if (!databaseId) {
-    throw new Error(
-      "NOTION_DAILY_RECORDS_DATABASE_ID is required (Notion database ID of 📋 Daily Records)"
-    );
-  }
 
   let dates;
   let force;
@@ -273,12 +265,11 @@ async function main() {
     force = false;
   }
 
-  const plan = readJson("plan.json");
   const db = new NotionDatabase();
 
   const tally = { created: 0, updated: 0, fresh: 0, skipped: 0 };
   for (const dateISO of dates) {
-    const result = await mirrorDay(db, databaseId, plan, dateISO, {
+    const result = await mirrorDay(db, dateISO, {
       force,
       dryRun: args.dryRun,
     });

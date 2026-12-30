@@ -15,7 +15,6 @@
  */
 
 module.exports = {
-  database: process.env.NOTION_VIDEO_GAMES_DATABASE_ID,
 
   properties: {
     gameName: { name: "Game Name", type: "title", enabled: true },

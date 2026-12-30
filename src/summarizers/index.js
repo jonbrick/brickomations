@@ -33,13 +33,16 @@ function isCalendarGroupAvailable(group) {
 /**
  * Check if a Notion-based group is available (database env var is set)
  * @param {Object} group Summary group configuration
- * @returns {boolean} True if database env var is configured
+ * @returns {boolean} True when some year lists the group's table
  */
 function isNotionGroupAvailable(group) {
-  if (!group.databaseIdEnvVar) {
-    return false;
+  // Notion groups read each year's table from the Notion tables file. A
+  // group with no table, or a table no year lists, is a config error — it
+  // throws rather than being skipped quietly.
+  if (!group.tableKey) {
+    throw new Error(`Summary group "${group.id}" is a Notion source with no tableKey`);
   }
-  return !!process.env[group.databaseIdEnvVar];
+  return require("../config/tables").tableIdsAllYears(group.tableKey).length > 0;
 }
 
 /**
