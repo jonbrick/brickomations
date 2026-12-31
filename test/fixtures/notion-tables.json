@@ -71,11 +71,5 @@
       "projects": "fake-2027-projects",
       "projectUpdates": "fake-2027-projectUpdates"
     }
-  },
-  "shared": {
-    "nycMuseums": "fake-shared-nycMuseums",
-    "nycRestaurants": "fake-shared-nycRestaurants",
-    "nycTattoos": "fake-shared-nycTattoos",
-    "nycVenues": "fake-shared-nycVenues"
   }
 }

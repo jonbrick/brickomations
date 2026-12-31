@@ -151,6 +151,17 @@ module.exports = {
     assertEqual(tables.findTable("fake-2026-tasks").key, "tasks");
     assertEqual(tables.tableIdsAllYears("tasks").map((t) => t.id).join(" "), "fake-2026-tasks fake-2027-tasks");
   },
+  "a leftover shared section (the old NYC tables) still loads and is ignored"() {
+    const file = JSON.parse(fs.readFileSync(process.env.NOTION_TABLES_FILE, "utf-8"));
+    file.shared = { nycMuseums: "fake-shared-nycMuseums", anything: "fake-shared-anything" };
+    try {
+      tables._resetTables(file);
+      assertEqual(tables.tableId("tasks", 2027), "fake-2027-tasks");
+      assertEqual(tables.findTable("fake-shared-nycMuseums"), null);
+    } finally {
+      tables._resetTables();
+    }
+  },
 
   // ── Nothing skipped silently ──
   "rocks is the only table a year may leave out"() {
@@ -183,7 +194,6 @@ module.exports = {
       }
       const { databases } = require("../src/config/notion");
       withToday("2027-01-03", () => assertEqual(databases.linearTasks, "fake-2027-tasks"));
-      withToday("2027-01-03", () => assertEqual(databases.nycMuseums, "fake-shared-nycMuseums"));
     } finally {
       for (const n of names) {
         if (saved[n] === undefined) delete process.env[n];

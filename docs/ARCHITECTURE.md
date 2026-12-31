@@ -642,7 +642,6 @@ Brickomations follows a local-first pattern: all Notion data is pulled to local 
 | `data/collected.json` | Oura, Strava, GitHub, Steam, Withings | All (30-day rolling refresh) |
 | `data/<year>/summaries.json` | Weekly summaries, Monthly recaps | All |
 | `data/calendar.json` | All Google Calendar events | All (30-day rolling refresh) |
-| `data/nyc.json` | Museums, Restaurants, Tattoos, Venues | All |
 | `data/<year>/retro.json` | Personal & Work Week Retros | All |
 | `data/<year>/life.json` | Goals, High Level Goals, Goal Themes, Relationships, Tasks, Habits, Monthly Plans, Personal Projects | All |
 | `data/journal.json` | 5 Minute Journal entries | 2026 |
@@ -682,7 +681,7 @@ Non-interactive launchd automation running `tokens:refresh → collect → updat
 Reflection/planning slash commands (`/retro-week`, `/plan-*`, `/recap-month`) live in the Brickocampus vault, not in brickomations. They read/edit `data/*.json` and push back via `yarn push` — brickomations is the plumbing, the vault hosts the user-facing skills.
 
 ### 4. HTML Viewers
-Static viewers for plan data (`yarn view`) and NYC guides (`yarn nyc`).
+Static viewer for plan data (`yarn view`).
 
 ## Extension Points
 

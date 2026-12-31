@@ -42,17 +42,6 @@ async function main() {
       await sleep(120);
     }
   }
-  console.log(`\nShared`);
-  for (const key of Object.keys(tables.SHARED_TABLES)) {
-    try {
-      const id = tables.sharedTableId(key);
-      const title = plain((await notion.databases.retrieve({ database_id: id })).title);
-      console.log(`  ${key.padEnd(22)} ${mask(id).padEnd(10)} ${title}`);
-    } catch (e) {
-      problems.push(`shared ${key}: ${maskIds(e.message)}`);
-    }
-    await sleep(120);
-  }
   if (problems.length) {
     console.log(`\n❌ ${problems.length} problem(s):\n  ${problems.join("\n  ")}`);
     process.exitCode = 1;

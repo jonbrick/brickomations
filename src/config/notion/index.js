@@ -29,10 +29,6 @@ const rocks = require("./rocks");
 const linearTasks = require("./linear-tasks");
 const linearProjects = require("./linear-projects");
 const linearProjectUpdates = require("./linear-project-updates");
-const nycMuseums = require("./nyc-museums");
-const nycRestaurants = require("./nyc-restaurants");
-const nycTattoos = require("./nyc-tattoos");
-const nycVenues = require("./nyc-venues");
 
 // Table IDs come from the Notion tables file (src/config/tables.js), one set
 // per year. `databases.<key>` is the CURRENT year's table (the year of
@@ -49,18 +45,11 @@ const DATABASE_KEYS = [
   "dailyRecords", "rocks", "linearTasks", "linearProjects",
   "linearProjectUpdates",
 ];
-const SHARED_KEYS = ["nycMuseums", "nycRestaurants", "nycTattoos", "nycVenues"];
 const databases = {};
 for (const key of DATABASE_KEYS) {
   Object.defineProperty(databases, key, {
     enumerable: true,
     get: () => tables.tableId(key, tables.currentYear()),
-  });
-}
-for (const key of SHARED_KEYS) {
-  Object.defineProperty(databases, key, {
-    enumerable: true,
-    get: () => tables.sharedTableId(key),
   });
 }
 
@@ -92,10 +81,6 @@ const properties = {
   linearTasks: linearTasks.properties,
   linearProjects: linearProjects.properties,
   linearProjectUpdates: linearProjectUpdates.properties,
-  nycMuseums: nycMuseums.properties,
-  nycRestaurants: nycRestaurants.properties,
-  nycTattoos: nycTattoos.properties,
-  nycVenues: nycVenues.properties,
 };
 
 // Aggregate field mappings
