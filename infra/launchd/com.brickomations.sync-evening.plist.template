@@ -17,8 +17,7 @@
         <string>--tier=evening</string>
     </array>
 
-    <!-- 9:00 PM — typically done by ~9:05, before the 9:15 PM evening render  -->
-    <!-- reads its snapshot and the 9:20 PM Cowork evening processor.          -->
+    <!-- 9:00 PM — typically done by ~9:05.                                    -->
     <key>StartCalendarInterval</key>
     <dict>
         <key>Hour</key><integer>21</integer>

@@ -2,13 +2,13 @@
 
 /**
  * Sync CLI
- * Runs the Brickomations pipeline: tokens:refresh → collect → update → summarize → aggregate → linear → pull → vault-sync
+ * Runs the Brickomations pipeline: tokens:refresh → collect → update → summarize → aggregate → linear → pull → vault-sync → granola-logs → meeting-links
  * Called by launchd (one job per tier) or manually via `yarn sync`
  *
  * Tiers (--tier=…; launchd always passes one):
  *   morning   heavy — every step, full Linear pull (tasks + projects + team cache, own heartbeat). 5:20 AM
- *   evening   heavy — same steps as morning. 9:00 PM, done before the 9:15 PM evening render
- *   hourly    light — tokens → collect → update → linear tasks-only → pull → granola-logs. Every 2 hours
+ *   evening   heavy — same steps as morning. 9:00 PM
+ *   hourly    light — tokens → collect → update → linear tasks-only → pull → granola-logs → meeting-links. Every 2 hours
  *   (none)    every step with Linear tasks-only — manual runs and backfills
  *
  * Usage:
@@ -125,12 +125,10 @@ function buildSteps(tier, rangeFlag, node = NODE) {
     // Trash every Granola Sync debug log but the newest — the watchdog reads only
     // that one, and the rest sync to every device via the vault's iCloud container.
     { name: "granola-logs", cmd: `${node} cli/rotate-granola-logs.js --auto` },
-    // Deliberately no ${rangeFlag}: Daily Records doesn't backfill. The step's
-    // own --auto window is fixed at yesterday→tomorrow (missing notes skip), so
-    // the sync-wide 3-week window can't create rows for days whose notes only
-    // exist because they always have. Runs after `pull` so plan.json is fresh
-    // for the week relation.
-    { name: "daily-records", cmd: `${node} cli/daily-records.js --auto`, heavy: true },
+    // Granola summaries → a small link note per meeting in processed/, attendees
+    // as [[wikilinks]] (cli/meeting-links.js). No AI. Every tier, so a meeting
+    // is linked to its people within two hours of Granola Sync saving it.
+    { name: "meeting-links", cmd: `${node} cli/meeting-links.js --auto` },
   ];
   return tier === "hourly" ? all.filter((s) => !s.heavy) : all;
 }

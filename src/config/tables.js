@@ -23,7 +23,7 @@
  *   BRICK_TODAY=YYYY-MM-DD pretends today is another day (dry runs).
  * - A year or table that isn't listed stops the run. Nothing falls back to
  *   another year, and nothing is skipped quietly. Only OPTIONAL_TABLES may be
- *   missing from a year (Big Rocks is gone in 2027).
+ *   missing from a year (Big Rocks and Daily Records are gone in 2027).
  */
 
 const fs = require("fs");
@@ -83,7 +83,7 @@ const TABLES = {
 };
 
 /** Tables a year may leave out. Reading one that's missing gives null. */
-const OPTIONAL_TABLES = new Set(["rocks"]);
+const OPTIONAL_TABLES = new Set(["rocks", "dailyRecords"]);
 
 /** Older config keys that name the same table. */
 const ALIASES = {

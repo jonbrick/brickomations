@@ -1,11 +1,8 @@
 /**
- * 📋 Daily Records — one row per vault daily note; the page body mirrors the
- * note's full markdown verbatim. NOT year-scoped (single DB across years), so
- * it stays out of generate-year-config. Written one-way by
- * cli/daily-records.js (a `yarn sync` step); the Notion copy is a read-only
- * mirror — edits there get clobbered. The ⏰ 2026 Weeks relation isn't
- * declarable in this schema family — the sync script writes it through the
- * raw client.
+ * 📋 Daily Records — one row per vault daily note, the page body mirroring the
+ * note's markdown. Retired with the daily note (Thu 2026-12-31): nothing writes
+ * it any more, the 2026 table stays as a frozen copy, and 2027 has none
+ * (optional in src/config/tables.js). Kept so the table key still resolves.
  */
 module.exports = {
   properties: {

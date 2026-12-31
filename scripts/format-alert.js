@@ -20,8 +20,6 @@ const JOB_NAMES = {
   "yarn-sync": "Sync",
   "pull-linear": "Linear pull",
   "brickomations-daily-brief": "Daily brief",
-  "cowork-morning-brief": "Morning brief",
-  "cowork-evening-processor": "Evening processor",
   "granola-sync": "Granola",
   "app-launcher": "App launcher",
   "catch-up": "Login catch-up",
@@ -38,7 +36,6 @@ const SERVICES = [
   "Google", "Granola", "Todoist", "Steam", "Spotify",
 ];
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function basename(p) {
   return p.replace(/\/+$/, "").split("/").pop();
@@ -46,11 +43,6 @@ function basename(p) {
 
 function findService(text) {
   return SERVICES.find((s) => text.includes(s)) || null;
-}
-
-function dayDate(iso) {
-  const [y, m, d] = iso.split("-").map(Number);
-  return `${DAYS[new Date(y, m - 1, d).getDay()]} ${iso}`;
 }
 
 // Strip the wrappers the pipeline stacks on an error ("Failed: pull: exit 1:
@@ -118,10 +110,6 @@ function classify(raw) {
   }
   if ((m = text.match(/Request to (\w+) API failed with status:? (\d+)/))) {
     return { what: `${m[1]} API error ${m[2]}`, fix: RETRIES };
-  }
-
-  if ((m = text.match(/No daily note found for (\d{4}-\d{2}-\d{2})/))) {
-    return { what: `No daily note for ${dayDate(m[1])}`, fix: null };
   }
 
   if ((m = text.match(/ENOENT: no such file or directory, (\w+) '([^']+)'/))) {

@@ -11,7 +11,7 @@
 # (next missed cycle, or new failure timestamp).
 #
 # Schedule (keep in sync with _automation/_automation-readme.md Schedule table):
-#   brickomations-daily-brief        — 5:50 AM
+#   brickomations-daily-brief   — 5:50 AM
 #   pull-linear                 — 5:20 AM + 9:00 PM (the full pull inside the
 #                                 morning / evening yarn sync tiers)
 #   app-launcher                — no schedule: ensure-apps-running.sh runs from this
@@ -21,8 +21,6 @@
 #                                 Obsidian never loaded) is surfaced here
 #   yarn-sync                   — every tier pings it: morning 5:20 AM, hourly every
 #                                 2 hr 7 AM–11 PM, evening 9 PM
-#   cowork-morning-brief        — 6 AM
-#   cowork-evening-processor    — 9:20 PM (after the 9:15 PM evening render)
 #   catch-up                    — no schedule: runs at login (scripts/catch-up.sh);
 #                                 only its failed ping is surfaced
 #   granola-sync                — every 30 min while Obsidian is open (pull-based;
@@ -224,13 +222,9 @@ check_job() {
   alert_if_failed "$job" "$ping_file" "$ping_ts_iso"
 }
 
-# Why a scheduled job might not have run. Cowork jobs live inside Claude
-# Desktop; everything else is a launchd job.
+# Why a scheduled job might not have run. Every checked job is a launchd job.
 missed_fix() {
-  case "$1" in
-    cowork-*) echo "Mini asleep or Claude closed" ;;
-    *)        echo "Mini asleep or job stuck" ;;
-  esac
+  echo "Mini asleep or job stuck"
 }
 
 # "7:02 AM" for today, "Thu 7:02 AM" for an earlier day.
@@ -420,8 +414,8 @@ check_granola_sync() {
 }
 
 # ---------------------------------------------------------------------------
-# Apps the schedule depends on. Cowork tasks (6:00 AM, 9:20 PM) run inside
-# Claude Desktop; Granola Sync (every 30 min) runs inside Obsidian. The
+# Apps the mini depends on. Claude Desktop is how the mini is reached
+# remotely; Granola Sync (every 30 min) runs inside Obsidian. The
 # invariant is "both up while the mini is awake", so every tick re-opens
 # whichever one has no main process, via ensure-apps-running.sh — the script
 # the retired 5:55 AM / 8:40 PM app-launcher job used to run on a fixed clock.
@@ -433,7 +427,7 @@ check_granola_sync() {
 # relaunching, for deliberately closing the apps; the granola-sync alert says
 # when it's set.
 # ---------------------------------------------------------------------------
-APPS_WINDOW_START="05:15"   # mini wakes 05:15; Claude must be up for Cowork at 06:00
+APPS_WINDOW_START="05:15"   # mini wakes 05:15
 APPS_WINDOW_END="23:00"     # caffeinate releases 23:30; nothing needs the apps after
 APPS_HOLD_FILE="$REPO_ROOT/local/apps-hold"
 ENSURE_APPS_SH="$REPO_ROOT/scripts/ensure-apps-running.sh"
@@ -483,10 +477,6 @@ check_job "pull-linear" "05:20 21:00" 1500
 check_job "yarn-sync" \
   "05:20 07:00 09:00 11:00 13:00 15:00 17:00 19:00 21:00 23:00" \
   900
-
-check_job "cowork-morning-brief" "06:00" 1800
-
-check_job "cowork-evening-processor" "21:20" 1800
 
 # ensure-apps-running.sh runs only when ensure_apps_running found an app down,
 # so there's no schedule to miss — just a failed ping to surface: `open -a`
