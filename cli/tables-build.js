@@ -5,8 +5,7 @@
  *   yarn tables:build --page=<new year's page URL> [--year=2027] [--out=path] [--write]
  *
  * - The first year's IDs (2026) come from the old .env names (TABLES[k].env),
- *   and the shared NYC tables likewise. Each is retrieved and its title
- *   checked against the expected name.
+ *   Each is retrieved and its title checked against the expected name.
  * - The new year's IDs come from walking its year page and the page's
  *   "Databases" subpage, matching table titles ("{year} Weeks" → "2027
  *   Weeks"). Titles with no year ("Daily Records", "Oura (Sleep)") are told
@@ -24,7 +23,7 @@ const fs = require("fs");
 const path = require("path");
 const { Client, LogLevel } = require("@notionhq/client");
 const config = require("../src/config/notion");
-const { TABLES, SHARED_TABLES, OPTIONAL_TABLES, validateTablesFile } = require("../src/config/tables");
+const { TABLES, OPTIONAL_TABLES, validateTablesFile } = require("../src/config/tables");
 
 const arg = (name) => {
   const hit = process.argv.slice(2).find((a) => a.startsWith(`--${name}=`));
@@ -184,17 +183,6 @@ async function buildYearFromEnv(notion, year) {
   return { ids, report, problems };
 }
 
-function buildShared() {
-  const shared = {};
-  const problems = [];
-  for (const [key, t] of Object.entries(SHARED_TABLES)) {
-    const id = (process.env[t.env] || "").replace(/-/g, "");
-    if (id) shared[key] = id;
-    else problems.push(`${key}: ${t.env} is empty`);
-  }
-  return { shared, problems };
-}
-
 function printReport(label, rows) {
   console.log(`\n${label}`);
   for (const r of rows) {
@@ -213,20 +201,18 @@ async function main() {
   const notion = client();
   const first = await buildYearFromEnv(notion, FIRST_YEAR);
   const next = await buildYearFromPage(notion, pageUrl, year);
-  const { shared, problems: sharedProblems } = buildShared();
 
   printReport(`${FIRST_YEAR} (from .env)`, first.report);
   printReport(`${year} (from the year page)`, next.report);
-  console.log(`\nShared: ${Object.entries(shared).map(([k, v]) => `${k} ${mask(v)}`).join(", ")}`);
   if (next.unmatched.length) console.log(`\nTables on the ${year} page no script uses: ${next.unmatched.join(", ")}`);
 
-  const problems = [...first.problems, ...next.problems, ...sharedProblems];
+  const problems = [...first.problems, ...next.problems];
   if (problems.length) {
     console.log(`\n❌ ${problems.length} problem(s), nothing written:\n  ${problems.join("\n  ")}`);
     process.exitCode = 1;
     return;
   }
-  const data = { years: { [FIRST_YEAR]: first.ids, [year]: next.ids }, shared };
+  const data = { years: { [FIRST_YEAR]: first.ids, [year]: next.ids } };
   for (const y of Object.keys(data.years)) {
     for (const k of Object.keys(data.years[y])) if (!data.years[y][k]) delete data.years[y][k];
   }

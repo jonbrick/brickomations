@@ -10,8 +10,7 @@
  *
  *   {
  *     "years":  { "2026": { "tasks": "<id>", "weeks": "<id>", ... },
- *                 "2027": { ... } },
- *     "shared": { "nycMuseums": "<id>", ... }
+ *                 "2027": { ... } }
  *   }
  *
  * `yarn tables:build` fills it, `yarn tables:check` verifies it.
@@ -83,14 +82,6 @@ const TABLES = {
   projectUpdates: { env: "NOTION_PROJECT_UPDATES_DATABASE_ID", title: "{year} Project Updates" },
 };
 
-/** The only tables the scripts use that every year shares. */
-const SHARED_TABLES = {
-  nycMuseums: { env: "NYC_MUSEUMS_DATABASE_ID" },
-  nycRestaurants: { env: "NYC_RESTAURANTS_DATABASE_ID" },
-  nycTattoos: { env: "NYC_TATTOOS_DATABASE_ID" },
-  nycVenues: { env: "NYC_VENUES_DATABASE_ID" },
-};
-
 /** Tables a year may leave out. Reading one that's missing gives null. */
 const OPTIONAL_TABLES = new Set(["rocks"]);
 
@@ -121,9 +112,8 @@ function validateTablesFile(data, file = "notion-tables.json") {
       if (!TABLES[key]) throw new Error(`${file}: ${year} lists unknown table "${key}"`);
     }
   }
-  for (const key of Object.keys(data.shared || {})) {
-    if (!SHARED_TABLES[key]) throw new Error(`${file}: unknown shared table "${key}"`);
-  }
+  // A "shared" section (the old NYC tables) may still sit in the file. Nothing
+  // reads it, so it is ignored rather than rejected.
   return data;
 }
 
@@ -188,14 +178,6 @@ function tableId(key, year) {
   return id;
 }
 
-/** A shared table's ID. Throws when missing. */
-function sharedTableId(key) {
-  if (!SHARED_TABLES[key]) throw new Error(`Unknown shared Notion table "${key}"`);
-  const id = (loadTables().shared || {})[key];
-  if (!id) throw new Error(`The Notion tables file has no shared "${key}" table (${tablesFilePath()}).`);
-  return id;
-}
-
 /** Every listed year's ID for a table: [{year, id}]. Optional tables skip years without one. */
 function tableIdsAllYears(key) {
   const out = [];
@@ -218,9 +200,6 @@ function findTable(databaseId) {
       if (id && norm(id) === target) return { key, year: Number(year) };
     }
   }
-  for (const [key, id] of Object.entries(data.shared || {})) {
-    if (id && norm(id) === target) return { key, year: null };
-  }
   return null;
 }
 
@@ -231,7 +210,7 @@ function findTable(databaseId) {
 function tableYearOfPage(page) {
   const parent = (page && page.parent) || {};
   const found = findTable(parent.database_id);
-  if (!found || found.year === null) {
+  if (!found) {
     throw new Error(
       `Page ${page && page.id} isn't in any year's table in the Notion tables file (parent ${parent.database_id || parent.type || "unknown"})`
     );
@@ -345,7 +324,6 @@ function yearInColumnName(name) {
 
 module.exports = {
   TABLES,
-  SHARED_TABLES,
   OPTIONAL_TABLES,
   ALIASES,
   DEFAULT_TABLES_FILE,
@@ -355,7 +333,6 @@ module.exports = {
   _resetTables,
   listedYears,
   tableId,
-  sharedTableId,
   tableIdsAllYears,
   findTable,
   tableYearOfPage,

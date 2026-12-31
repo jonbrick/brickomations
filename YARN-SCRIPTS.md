@@ -130,7 +130,7 @@ cd ~/projects/brickomations && yarn push --auto [--year=YYYY]
 
 cd ~/projects/brickomations && yarn push --auto --only=tasks
                             # just the named sections (comma-separated:
-                            # plan, collected, summaries, calendar, nyc,
+                            # plan, collected, summaries, calendar,
                             # retro, life, tasks, events, trips). tasks =
                             # life.json's Tasks only; events / trips =
                             # plan.json's Events / Trips only; dates

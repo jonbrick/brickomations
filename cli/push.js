@@ -6,13 +6,13 @@
  * Usage: yarn push
  *        yarn push --auto   # Non-interactive, pushes all sections
  *        yarn push --auto --only=tasks   # just these sections (comma-separated):
- *                           # plan, collected, summaries, calendar, nyc, retro,
+ *                           # plan, collected, summaries, calendar, retro,
  *                           # life, tasks (life.json's 2026 Tasks only),
  *                           # events / trips (plan.json's Events / Trips only)
  *        yarn push --year=2026   # push 2026's year files (default: the year of
  *                           # today's week). Plan, life, retro and summaries
- *                           # come from data/<year>/; collected, calendar and
- *                           # nyc are shared.
+ *                           # come from data/<year>/; collected and calendar
+ *                           # are shared.
  * Input: data/<year>/*.json, data/*.json
  *
  * New rows (staged `_create`) belong to the year of their date's week. A row
@@ -46,13 +46,6 @@ const { readFileSyncRetry } = require("../src/utils/fs-retry");
 const DATA_DIR = yearData.dataDir();
 const db = new NotionDatabase();
 
-const NYC_CONFIG_KEYS = {
-  museums: "nycMuseums",
-  restaurants: "nycRestaurants",
-  tattoos: "nycTattoos",
-  venues: "nycVenues",
-};
-
 const RETRO_CONFIG_KEYS = {
   personalWeekly: "personalRetro",
   workWeekly: "workRetro",
@@ -74,7 +67,7 @@ const dryRun = process.argv.includes("--dry-run");
 const YEAR = yearData.yearArg(process.argv);
 const autoMode = process.argv.includes("--auto");
 const onlyArg = process.argv.find((a) => a.startsWith("--only="));
-const ONLY_SECTIONS = ["plan", "collected", "summaries", "calendar", "nyc", "retro", "life", "tasks", "events", "trips"];
+const ONLY_SECTIONS = ["plan", "collected", "summaries", "calendar", "retro", "life", "tasks", "events", "trips"];
 
 // Config keys whose date properties push. Opt-in: elsewhere a changed record's
 // unchanged dates would ride along, and date writes there aren't needed yet.
@@ -492,20 +485,6 @@ async function pushCalendar(spinner) {
   );
 }
 
-async function pushNycData(spinner) {
-  const data = readDataFile("nyc.json");
-  if (!data) return;
-
-  console.log("\nPushing NYC data...");
-
-  for (const [key, records] of Object.entries(data)) {
-    if (key === "_meta") continue;
-    if (!Array.isArray(records)) continue;
-    const configKey = NYC_CONFIG_KEYS[key] || null;
-    await pushRecords(records, key, spinner, configKey);
-  }
-}
-
 async function pushRetroData(spinner) {
   const data = readDataFile("retro.json");
   if (!data) return;
@@ -642,7 +621,6 @@ async function main() {
       }
     }
   } else if (autoMode) {
-    // "nyc" removed for now — Museums DB not shared with the BrickBot integration (object_not_found)
     sections = ["plan", "collected", "summaries", "calendar", "retro", "life"];
   } else {
     const answer = await inquirer.prompt([
@@ -655,7 +633,6 @@ async function main() {
           { name: "Collected data", value: "collected", checked: true },
           { name: "Summaries & Recaps", value: "summaries", checked: true },
           { name: "Calendar events", value: "calendar", checked: true },
-          { name: "NYC data", value: "nyc", checked: false },
           { name: "Retro data", value: "retro", checked: true },
           { name: "Life data", value: "life", checked: true },
         ],
@@ -699,7 +676,6 @@ async function main() {
     if (sections.includes("collected")) await pushCollectedData(spinner);
     if (sections.includes("summaries")) await pushSummaries(spinner);
     if (sections.includes("calendar")) await pushCalendar(spinner);
-    if (sections.includes("nyc")) await pushNycData(spinner);
     if (sections.includes("retro")) await pushRetroData(spinner);
     if (sections.includes("life")) await pushLifeData(spinner);
     else if (sections.includes("tasks")) await pushLifeData(spinner, { tasksOnly: true });

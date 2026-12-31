@@ -29,7 +29,7 @@ Personal data pipeline that automatically collects data from external sources (G
 │                    LOCAL DATA (data/*.json)                      │
 │                                                                 │
 │   <year>/ plan.json · summaries.json · retro.json · life.json   │
-│   collected.json · calendar.json · nyc.json · journal.json      │
+│   collected.json · calendar.json · journal.json                 │
 │                                                                 │
 │   Claude Code reads these directly — no API calls needed        │
 └─────────────────────────────────────────────────────────────────┘
@@ -92,14 +92,12 @@ yarn push              # Push local JSON edits → Notion (delta-only)
 
 ```bash
 yarn view              # Open plan HTML viewer (localhost:8787)
-yarn nyc               # Open NYC guide viewer (localhost:8787/nyc/)
 ```
 
 ### Imports
 
 ```bash
 yarn journal:import    # Import 5 Minute Journal export → data/journal.json
-yarn nyc:import        # One-time CSV → Notion import for NYC databases
 ```
 
 ### Claude Code Skills
@@ -184,7 +182,6 @@ Most features can be added by editing this config file alone.
 | `data/collected.json` | Oura, Strava, GitHub, Steam, Withings | All (30-day rolling refresh) |
 | `data/<year>/summaries.json` | Weekly summaries, Monthly recaps | All |
 | `data/calendar.json` | All Google Calendar events | All (30-day rolling refresh) |
-| `data/nyc.json` | Museums, Restaurants, Tattoos, Venues | All |
 | `data/<year>/retro.json` | Personal & Work Week Retros | All |
 | `data/<year>/life.json` | Goals, High Level Goals, Goal Themes, Relationships, Tasks, Habits, Monthly Plans, Personal Projects | All |
 | `data/journal.json` | 5 Minute Journal entries | 2026 |

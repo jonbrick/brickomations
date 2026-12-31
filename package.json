@@ -16,8 +16,6 @@
     "push": "node cli/push.js",
     "vault-sync": "node cli/vault-sync.js",
     "view": "node cli/view.js",
-    "nyc": "node cli/view.js /nyc/",
-    "nyc:import": "node cli/nyc-import.js",
     "journal:import": "node cli/journal-import.js",
     "logs": "cat local/logs/daily-$(date +%Y-%m-%d).log 2>/dev/null || echo 'No log for today'",
     "sync": "node cli/sync.js",
