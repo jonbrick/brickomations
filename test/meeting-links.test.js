@@ -174,6 +174,94 @@ module.exports = {
     assertEqual(read(v, "work/cortex/people/_review.md"), before, "no review line");
   },
 
+  "a brief iCloud lock on read, note write and _review.md append is retried"() {
+    const v = fixture();
+    write(v, `${SUM}/2030-03-04-Kickoff-notes.md`, summary("Kickoff", ["Pat Owner", "Casey Newcomer"]));
+    const locked = new Set(["read:summary", "write:note", "write:review"]);
+    const lockOnce = (tag) => {
+      if (!locked.delete(tag)) return;
+      const e = new Error("Unknown system error -11: Unknown system error -11");
+      e.errno = -11;
+      e.code = "Unknown system error -11";
+      throw e;
+    };
+    const realRead = fs.readFileSync;
+    const realWrite = fs.writeFileSync;
+    fs.readFileSync = function (file, ...rest) {
+      if (String(file).endsWith("2030-03-04-Kickoff-notes.md") && String(file).includes("/summaries/")) lockOnce("read:summary");
+      return realRead.call(this, file, ...rest);
+    };
+    fs.writeFileSync = function (file, ...rest) {
+      if (String(file).includes("/processed/")) lockOnce("write:note");
+      if (String(file).endsWith("_review.md")) lockOnce("write:review");
+      return realWrite.call(this, file, ...rest);
+    };
+    let r;
+    try {
+      r = run({ vault: v, since: SINCE });
+    } finally {
+      fs.readFileSync = realRead;
+      fs.writeFileSync = realWrite;
+    }
+    assertEqual(locked.size, 0, "every lock was hit");
+    assertEqual(r.errors.length, 0, `errors: ${r.errors.join("; ")}`);
+    assertEqual(r.work, 1, "work");
+    assert(read(v, `${WORK}/2030-03-04-Kickoff-notes.md`).includes('"[[Casey Newcomer]]"'), "note written");
+    assertEqual(read(v, "work/cortex/people/_review.md").split("Casey Newcomer").length - 1, 1, "one review line");
+  },
+
+  "an existing note is never overwritten, even when it appears mid-run"() {
+    const v = fixture();
+    write(v, `${SUM}/2030-03-04-Design sync-notes.md`, summary("Design sync", ["Pat Owner", "Dana Worker"]));
+    // Lands between the "already linked?" check and the write.
+    const realWrite = fs.writeFileSync;
+    fs.writeFileSync = function (file, ...rest) {
+      if (String(file).includes("/processed/") && !fs.existsSync(file)) realWrite.call(this, file, "someone else's note\n");
+      return realWrite.call(this, file, ...rest);
+    };
+    let r;
+    try {
+      r = run({ vault: v, since: SINCE });
+    } finally {
+      fs.writeFileSync = realWrite;
+    }
+    assertEqual(r.errors.length, 0, "no error");
+    assertEqual(r.already, 1, "counted as already linked");
+    assertEqual(r.work, 0, "not counted as written");
+    assertEqual(read(v, `${WORK}/2030-03-04-Design sync-notes.md`), "someone else's note\n", "untouched");
+  },
+
+  "no People Registry: stops with an error and writes nothing"() {
+    const v = fixture();
+    fs.unlinkSync(path.join(v, "work/cortex/people/People Registry.md"));
+    write(v, `${SUM}/2030-03-04-Design sync-notes.md`, summary("Design sync", ["Pat Owner", "Dana Worker"]));
+    const before = read(v, "work/cortex/people/_review.md");
+    let err = null;
+    try {
+      run({ vault: v, since: SINCE });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && /People Registry not found/.test(err.message), `error: ${err && err.message}`);
+    assert(!exists(v, WORK) && !exists(v, PERSONAL), "no processed folders");
+    assertEqual(read(v, "work/cortex/people/_review.md"), before, "_review.md untouched");
+  },
+
+  "a registry with no self entry: stops with an error and writes nothing"() {
+    const v = fixture();
+    const reg = "work/cortex/people/People Registry.md";
+    write(v, reg, read(v, reg).replace("relationship: self", "relationship: peer"));
+    write(v, `${SUM}/2030-03-04-Design sync-notes.md`, summary("Design sync", ["Pat Owner", "Dana Worker"]));
+    let err = null;
+    try {
+      run({ vault: v, since: SINCE });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && /no "relationship: self" entry/.test(err.message), `error: ${err && err.message}`);
+    assert(!exists(v, WORK) && !exists(v, PERSONAL), "nothing filed, as personal or otherwise");
+  },
+
   "summaries before --since are left alone"() {
     const v = fixture();
     write(v, `${SUM}/2030-03-04-Design sync-notes.md`, summary("Design sync", ["Pat Owner", "Dana Worker"]));

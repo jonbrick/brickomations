@@ -35,7 +35,14 @@
  *
  * Runs as a `yarn sync` step in every tier (node, not bash: launchd shell
  * scripts are denied vault reads by TCC — see the watchdog's Granola comment).
- * A summary that can't be read fails the step loud after the rest are done.
+ * Every vault read and write goes through src/utils/fs-retry.js, so a brief
+ * iCloud lock (error -11) retries instead of failing the sync. A summary that
+ * still can't be read fails the step loud after the rest are done.
+ *
+ * The People Registry must exist and name the owner (`relationship: self`).
+ * Without it the owner can't be left out, and his own personal note would file
+ * every meeting as personal — so the step stops with an error before writing
+ * anything.
  *
  * Usage:
  *   node cli/meeting-links.js --auto                     # summaries from the last 14 days
@@ -48,6 +55,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { readFileSyncRetry, writeFileSyncRetry, withRetry } = require("../src/utils/fs-retry");
 
 const DEFAULT_VAULT = process.env.BRICKOCAMPUS_DIR || path.join(os.homedir(), "projects", "brickocampus");
 const WINDOW_DAYS = 14;
@@ -69,9 +77,11 @@ const key = (s) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase()
 const isFullName = (s) => s.trim().split(/\s+/).length >= 2;
 const unquote = (s) => s.trim().replace(/^["']|["']$/g, "").replace(/^\[\[|\]\]$/g, "").trim();
 
+const readdir = (dir) => withRetry(() => fs.readdirSync(dir));
+
 function readIfExists(file) {
   try {
-    return fs.readFileSync(file, "utf8");
+    return readFileSyncRetry(file, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
@@ -128,7 +138,7 @@ function parseRegistry(text) {
 function peopleNotes(dir) {
   let files = [];
   try {
-    files = fs.readdirSync(dir).filter((f) => f.endsWith(".md") && !f.startsWith("_"));
+    files = readdir(dir).filter((f) => f.endsWith(".md") && !f.startsWith("_"));
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -164,11 +174,18 @@ function parseCorrections(text) {
  *   triaged:  keys already waiting in the registry's Triage or _review.md
  */
 function loadPeople(vault) {
-  const registry = parseRegistry(readIfExists(path.join(vault, P.registry)));
-  const corrections = parseCorrections(readIfExists(path.join(vault, P.corrections)));
+  const registryText = readIfExists(path.join(vault, P.registry));
+  if (registryText === null) {
+    throw new Error(`People Registry not found (${P.registry}) — nothing written`);
+  }
+  const registry = parseRegistry(registryText);
   const selfEntry = registry.find((e) => e.self);
-  const self = new Set(selfEntry ? [selfEntry.name, ...selfEntry.aliases].map(key) : []);
-  const ownerLink = selfEntry ? selfEntry.name : null;
+  if (!selfEntry) {
+    throw new Error(`People Registry has no "relationship: self" entry (${P.registry}) — nothing written`);
+  }
+  const corrections = parseCorrections(readIfExists(path.join(vault, P.corrections)));
+  const self = new Set([selfEntry.name, ...selfEntry.aliases].map(key));
+  const ownerLink = selfEntry.name;
 
   const known = new Map();
   const add = (alias, canonical) => {
@@ -241,16 +258,16 @@ function listSummaries(vault, since) {
   const out = [];
   let months = [];
   try {
-    months = fs.readdirSync(root).filter((d) => /^\d{4}-\d{2}$/.test(d));
+    months = readdir(root).filter((d) => /^\d{4}-\d{2}$/.test(d));
   } catch (e) {
     if (e.code === "ENOENT") return out;
     throw e;
   }
   for (const ym of months.sort()) {
-    for (const md of fs.readdirSync(path.join(root, ym)).filter((d) => /^\d{2}-\d{2}$/.test(d)).sort()) {
+    for (const md of readdir(path.join(root, ym)).filter((d) => /^\d{2}-\d{2}$/.test(d)).sort()) {
       const date = `${ym.slice(0, 4)}-${md}`;
       if (since && date < since) continue;
-      for (const file of fs.readdirSync(path.join(root, ym, md)).filter((f) => f.endsWith(".md")).sort()) {
+      for (const file of readdir(path.join(root, ym, md)).filter((f) => f.endsWith(".md")).sort()) {
         out.push({ ym, md, date, file });
       }
     }
@@ -300,7 +317,7 @@ function run({ vault = DEFAULT_VAULT, since, dryRun = false, log = () => {} } = 
         report.already++;
         continue;
       }
-      const fm = frontmatter(fs.readFileSync(path.join(vault, P.summaries, m.ym, m.md, m.file), "utf8"));
+      const fm = frontmatter(readFileSyncRetry(path.join(vault, P.summaries, m.ym, m.md, m.file), "utf8"));
       const { domain, links, unknown } = classify(asList(fmField(fm, "attendees")), people);
       if (!domain) {
         report.ownerOnly++;
@@ -310,8 +327,17 @@ function run({ vault = DEFAULT_VAULT, since, dryRun = false, log = () => {} } = 
       const target = processedPath(vault, domain, m);
       log(`${dryRun ? "would write" : "write"} ${domain}: ${path.relative(vault, target)} (${links.length} attendees)`);
       if (!dryRun) {
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, renderNote(m, fm, links), { flag: "wx" });
+        withRetry(() => fs.mkdirSync(path.dirname(target), { recursive: true }));
+        try {
+          // "wx": never overwrite. A retry after a lock that let the first
+          // attempt create the file lands here as EEXIST — the note exists.
+          writeFileSyncRetry(target, renderNote(m, fm, links), { flag: "wx" });
+        } catch (e) {
+          if (e.code !== "EEXIST") throw e;
+          report.already++;
+          report[domain]--;
+          continue;
+        }
       }
       report.written.push(path.relative(vault, target));
       for (const name of unknown) {
@@ -330,7 +356,7 @@ function run({ vault = DEFAULT_VAULT, since, dryRun = false, log = () => {} } = 
   if (reviewLines.length && !dryRun) {
     const file = path.join(vault, P.review);
     const current = readIfExists(file) || "";
-    fs.appendFileSync(file, (current && !current.endsWith("\n") ? "\n" : "") + reviewLines.join("\n") + "\n");
+    writeFileSyncRetry(file, (current && !current.endsWith("\n") ? "\n" : "") + reviewLines.join("\n") + "\n", { flag: "a" });
   }
   return report;
 }
@@ -355,7 +381,13 @@ function main(argv) {
     console.error(`Invalid --since: "${since}". Expected YYYY-MM-DD.`);
     return 1;
   }
-  const r = run({ since, dryRun, log: (l) => console.log(`[meeting-links] ${l}`) });
+  let r;
+  try {
+    r = run({ since, dryRun, log: (l) => console.log(`[meeting-links] ${l}`) });
+  } catch (e) {
+    console.error(`❌ meeting-links: ${e.message}`);
+    return 1;
+  }
   console.log(
     `[meeting-links] since ${since}: ${r.scanned} summaries — ${r.already} already linked, ` +
       `${r.work} work, ${r.personal} personal, ${r.ownerOnly} owner-only (skipped), ` +
