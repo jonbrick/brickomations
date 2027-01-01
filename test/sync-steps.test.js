@@ -1,6 +1,6 @@
 // Pins the shape of `yarn sync`'s tiers and its Linear step.
 //   morning / evening — heavy: every step, full Linear pull
-//   hourly            — light: no summarize / aggregate / vault-sync / daily-records,
+//   hourly            — light: no summarize / aggregate / vault-sync,
 //                       Linear tasks-only
 //   (none)            — every step, Linear tasks-only (manual runs, backfills)
 // The Linear step always runs before `pull` (so the same run brings Linear
@@ -14,8 +14,8 @@ const names = (steps) => steps.map((s) => s.name).join(",");
 const linearOf = (steps) => steps.find((s) => s.name === "linear");
 
 const HEAVY =
-  "tokens:refresh,collect,update,summarize,aggregate,linear,pull,vault-sync,granola-logs,daily-records";
-const LIGHT = "tokens:refresh,collect,update,linear,pull,granola-logs";
+  "tokens:refresh,collect,update,summarize,aggregate,linear,pull,vault-sync,granola-logs,meeting-links";
+const LIGHT = "tokens:refresh,collect,update,linear,pull,granola-logs,meeting-links";
 
 module.exports = {
   "tiers are morning, evening, hourly"() {

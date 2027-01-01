@@ -3,8 +3,8 @@
 /**
  * Daily Brief CLI
  *
- * Pre-stages today's daily-note inputs as JSON for Cowork's morning-brief.
- * Filters data/*.json for today's tasks, events, and calendar blocks, plus
+ * Saves a snapshot of the morning as JSON: today's tasks, events and calendar
+ * blocks from data/*.json, plus
  * (2026-10-18) the week's Big Rocks and each task's carry history.
  *
  * Writes data/briefs/<YYYY-MM-DD>.json (the briefs/ folder accumulates
@@ -13,9 +13,10 @@
  *
  * Designed to run at 5:50 AM via dedicated launchd plist
  * (com.brickomations.daily-brief), separate from `yarn sync`. No API calls —
- * reads existing data/*.json (refreshed by the 11 PM yarn sync the night
- * before). ~5 second runtime, plenty of headroom before the 6 AM Cowork
- * morning-brief task that consumes the brief.
+ * reads existing data/*.json (refreshed by the 5:20 AM morning sync). ~5 second
+ * runtime. Its reader used to be Cowork's Morning Brief (retired with the daily
+ * note, Thu 2026-12-31); now /retro-week reads the briefs for each task's
+ * carry history, and the journal skill reads what was known that morning.
  *
  * Carry history: each task carries `planned_days` (the prior mornings, inside a
  * 14-day window, whose brief already listed it), `push_count` (their count),

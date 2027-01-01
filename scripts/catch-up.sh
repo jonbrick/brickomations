@@ -4,19 +4,17 @@
 #
 # Why: launchd agents only exist once someone logs in. Sat 2026-12-05 the mini
 # powered on at 5:15 and sat at the FileVault login screen until 10:30, so the
-# 5:20 sync, 5:50 daily brief and 6:20 morning text never fired. macOS then
-# reopened Claude Desktop at login, Cowork ran its missed 6 AM Morning Brief
-# straight away, and it failed: "brief missing: data/briefs/<today>.json".
-# An ordering bug — this script puts the order back:
+# 5:20 sync and 5:50 daily brief never fired. This script runs them, in order:
 #
-#   1. Hold the apps (local/apps-hold) so the watchdog can't open Claude early.
+#   1. Hold the apps (local/apps-hold) so the watchdog doesn't open them mid-way.
 #   2. Morning sync — if no sync has pinged since 5:20 today.
 #   3. Daily brief — if data/briefs/<today>.json is missing.
-#   4. Open Claude Desktop + Obsidian (ensure-apps-running.sh), clear the hold.
-#      Cowork runs its missed Morning Brief now, with the brief in place.
-#   5. Morning text — only when the morning was caught up here and login came
-#      after 6:20 (so the 6:20 job never fired), before MORNING_TEXT_CUTOFF.
-#      Waits up to TEXT_WAIT_MIN for Cowork's Morning Summary to land.
+#   4. Open Claude Desktop (remote access) + Obsidian (Granola Sync) with
+#      ensure-apps-running.sh, clear the hold.
+#
+# (Until Thu 2026-12-31 the order also mattered for Cowork's Morning Brief,
+# which read the brief, and a step 5 sent the morning text. Both are retired
+# with the daily note.)
 #
 # Before 5:20 there's nothing to catch up: the scheduled jobs still run, so it
 # only opens the apps. Each step is skipped when its work is already done, so
@@ -24,7 +22,7 @@
 # hand is safe for the same reason.
 #
 # Bounded: sync has its own 15-min cap, the brief takes seconds, the app check
-# ≤90 s, the text waits ≤TEXT_WAIT_MIN — under an hour worst case. Logs to
+# ≤90 s — under 20 min worst case. Logs to
 # local/logs/catch-up.log; pings `catch-up` (failed → the watchdog texts).
 #
 # Requires TALLogoutSavesState off on the mini — otherwise macOS reopens Claude
@@ -39,9 +37,6 @@ SYNC_PING="$REPO_ROOT/local/heartbeat/yarn-sync.json"
 NODE_BIN="${NODE_BIN:-/opt/homebrew/bin/node}"
 
 MORNING_SYNC_AT="05:20"      # com.brickomations.sync-morning
-MORNING_TEXT_AT="06:20"      # com.brickomations.daily-text-morning
-MORNING_TEXT_CUTOFF="12:00"  # no morning text after this — it'd be stale
-TEXT_WAIT_MIN=30             # Cowork's brief takes ~10 min once Claude opens
 NETWORK_WAIT_SEC=120
 
 TODAY=$(date +%Y-%m-%d)
@@ -86,7 +81,6 @@ fi
 release_hold() { [ "$held_by_us" = 1 ] && rm -f "$HOLD_FILE"; held_by_us=0; }
 trap release_hold EXIT
 
-caught_up=0
 if [[ "$START_HM" < "$MORNING_SYNC_AT" ]]; then
     log "before $MORNING_SYNC_AT — scheduled jobs still to come; nothing to catch up"
 else
@@ -105,7 +99,6 @@ else
         log "sync: already ran since $MORNING_SYNC_AT — skipped"
     else
         log "sync: running morning tier"
-        caught_up=1
         if "$NODE_BIN" "$REPO_ROOT/cli/sync.js" --auto --tier=morning >> "$LOG_FILE" 2>&1; then
             log "sync: done"
         else
@@ -124,7 +117,6 @@ else
         log "daily brief: data/briefs/$TODAY.json exists — skipped"
     else
         log "daily brief: generating"
-        caught_up=1
         if "$NODE_BIN" "$REPO_ROOT/cli/daily-brief.js" >> "$LOG_FILE" 2>&1; then
             log "daily brief: done"
         else
@@ -141,22 +133,6 @@ if [ "$held_by_us" = 1 ]; then
     # through the watchdog from there.
     "$REPO_ROOT/scripts/ensure-apps-running.sh" >> "$LOG_FILE" 2>&1 \
         || fail "ensure-apps-running.sh exited non-zero"
-fi
-
-# ---- 5. morning text --------------------------------------------------------
-if [ "$caught_up" = 0 ]; then
-    : # morning wasn't missed — the 6:20 job ran (or will)
-elif [[ "$START_HM" < "$MORNING_TEXT_AT" ]]; then
-    log "morning text: login before $MORNING_TEXT_AT — the scheduled text sends it"
-elif [[ ! "$START_HM" < "$MORNING_TEXT_CUTOFF" ]]; then
-    log "morning text: login after $MORNING_TEXT_CUTOFF — skipped"
-else
-    log "morning text: waiting up to ${TEXT_WAIT_MIN} min for the Morning Summary"
-    if "$NODE_BIN" "$REPO_ROOT/scripts/send-daily-text.js" --slot morning --wait-min "$TEXT_WAIT_MIN" >> "$LOG_FILE" 2>&1; then
-        log "morning text: done"
-    else
-        fail "morning text exited non-zero"
-    fi
 fi
 
 if [ -z "$failures" ]; then

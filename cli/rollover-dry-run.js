@@ -13,7 +13,6 @@
  *     create, a Calendar delete and a Linear mutation must all be blocked)
  *   - routing of in-memory sample records across Week 53 / Week 1
  *   - pull-linear --dry-run (Linear creates, updates, carries, rows → Gone)
- *   - daily-records --dry-run around the boundary
  *   - calendar cleanup (Events, Trips, Medications, Supplements) and the
  *     Withings / blood pressure rebuilds: what would be deleted and why,
  *     and days that would end up with fewer events
@@ -316,7 +315,7 @@ function parseLinear(stdout) {
   };
 }
 
-function mdPass(title, env, pass, linear, linearRun, daily) {
+function mdPass(title, env, pass, linear, linearRun) {
   const L = [];
   L.push(`## ${title}`, "");
   L.push(`Today: **${pass.today}** · current year: **${pass.currentYear}** · ${env.BRICK_TODAY ? `BRICK_TODAY=${env.BRICK_TODAY}` : "real date"}`, "");
@@ -351,10 +350,6 @@ function mdPass(title, env, pass, linear, linearRun, daily) {
   if (linear.updates.length) for (const l of linear.updates) L.push(`- ${l}`); else L.push("- (no plan lines printed)");
   L.push("");
 
-  L.push("### Daily Records (daily-records --dry-run)", "");
-  for (const d of daily) L.push(`- ${d.date}: ${d.line}`);
-  L.push("");
-
   L.push(`### Calendar — window ${pass.window}`, "");
   for (const c of pass.calendar) {
     if (c.error) { L.push(`- **${c.id}**: ❌ ${c.error}`); continue; }
@@ -382,7 +377,7 @@ function mdPass(title, env, pass, linear, linearRun, daily) {
     for (const e of pass.errors) L.push(`- ${e}`);
     L.push("");
   }
-  const blocked = [...pass.blocked, ...linearRun.blocked, ...daily.flatMap((d) => d.blocked)];
+  const blocked = [...pass.blocked, ...linearRun.blocked];
   L.push(`### Writes the guard blocked outside the self-test (${blocked.length})`, "");
   if (blocked.length) for (const b of blocked) L.push(`- ${b}`); else L.push("- none");
   L.push("");
@@ -400,12 +395,9 @@ async function main() {
   if (!fs.existsSync(tablesFile)) throw new Error(`Tables file not found: ${tablesFile} (yarn tables:build … --write --out=local/notion-tables.json)`);
 
   const passes = [
-    { title: "Pass 1 — real date", env: {}, dailyDates: [] },
-    { title: `Pass 2 — pretend today: Sun ${PRETEND_DAY}`, env: { BRICK_TODAY: PRETEND_DAY }, dailyDates: ["2027-01-01", "2027-01-02", "2027-01-03"] },
+    { title: "Pass 1 — real date", env: {} },
+    { title: `Pass 2 — pretend today: Sun ${PRETEND_DAY}`, env: { BRICK_TODAY: PRETEND_DAY } },
   ];
-  const real = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-  const yday = new Date(Date.now() - 864e5).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-  passes[0].dailyDates = [yday, real];
 
   const sections = [];
   for (const p of passes) {
@@ -423,14 +415,7 @@ async function main() {
     const linear = parseLinear(lr.out);
     fs.writeFileSync(path.join(REPO, "local", `pull-linear-dry-run-${p.env.BRICK_TODAY || "real"}.log`), lr.out + "\n--- stderr ---\n" + lr.err);
 
-    const daily = [];
-    for (const date of p.dailyDates) {
-      const dr = guardedNode([path.join(REPO, "cli", "daily-records.js"), "--dry-run", `--date=${date}`], env);
-      const noNote = /No daily note found/.test(dr.out + dr.err);
-      const line = noNote ? "no daily note for this date yet — nothing to mirror (the routing table above shows its table and week)" : (dr.out + dr.err).split("\n").filter((l) => l.includes(`[daily-records] ${date}`) || /error|✗|❌/i.test(l)).map((l) => l.replace(/^\[daily-records\] \S+: /, "")).join(" / ") || `exit ${dr.code}`;
-      daily.push({ date, line, blocked: blockedLines(dr.err) });
-    }
-    sections.push(mdPass(p.title, p.env, pass, linear, lr, daily));
+    sections.push(mdPass(p.title, p.env, pass, linear, lr));
   }
 
   const header = [

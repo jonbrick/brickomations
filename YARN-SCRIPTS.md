@@ -245,7 +245,7 @@ cd ~/projects/brickomations && yarn migrate:years --year=2026 --dry-run
 cd ~/projects/brickomations && yarn sync
                             # tokens → collect → update → summarize →
                             # aggregate → linear → pull → vault-sync →
-                            # granola-logs → daily-records, Linear
+                            # granola-logs → meeting-links, Linear
                             # tasks-only. manual runs + backfills
                             # (yarn sync --from=… --to=…)
 
@@ -257,7 +257,8 @@ cd ~/projects/brickomations && yarn sync:morning
 cd ~/projects/brickomations && yarn sync:hourly
                             # light tier, every 2 h 7 AM–11 PM (not 9 PM):
                             # tokens → collect → update → linear
-                            # tasks-only → pull → granola-logs
+                            # tasks-only → pull → granola-logs →
+                            # meeting-links
 
                             # every tier: a Linear failure is logged, never
                             # fails the run. --dry-run lists a tier's steps

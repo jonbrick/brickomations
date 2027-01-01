@@ -95,16 +95,6 @@ module.exports = {
     assertEqual(r.fix, "Fix: yarn tokens:setup");
   },
 
-  "missing daily note gets the weekday"() {
-    const msg = formatAlert({
-      job: "cowork-evening-processor",
-      state: "failed",
-      at: AT,
-      raw: "Error: No daily note found for 2026-12-04 in /Users/x/brickocampus/_daily",
-    });
-    assertEqual(msg, `❌ Evening processor failed\nNo daily note for Fri 2026-12-04\nFailed at ${clock}`);
-  },
-
   "missing folder vs missing file"() {
     assertEqual(
       classify("❌ Error: ENOENT: no such file or directory, mkdir '/Users/x/vault/personal/goals'").what,
@@ -119,14 +109,14 @@ module.exports = {
   "didn't run: expected time, fix from the caller"() {
     const expected = Math.floor(new Date("2026-12-04T06:00:00-05:00").getTime() / 1000);
     const msg = formatAlert({
-      job: "cowork-morning-brief",
+      job: "brickomations-daily-brief",
       state: "didnt-run",
       at: String(expected),
       raw: "No run recorded",
-      fix: "Mini asleep or Claude closed",
+      fix: "Mini asleep or job stuck",
     });
     const six = new Date(expected * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-    assertEqual(msg, `❌ Morning brief didn't run\nNo run recorded\nExpected at ${six}\nMini asleep or Claude closed`);
+    assertEqual(msg, `❌ Daily brief didn't run\nNo run recorded\nExpected at ${six}\nMini asleep or job stuck`);
   },
 
   "Granola stalled: no time line when none given"() {

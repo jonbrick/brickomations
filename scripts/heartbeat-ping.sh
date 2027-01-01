@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # heartbeat-ping.sh — write a heartbeat ping for a scheduled job.
-# Called by cli/sync.js on completion (success or failure) and by Cowork
-# prompts at the end of each Cowork task.
+# Called by the scheduled jobs (cli/sync.js, daily-brief, catch-up, the app
+# launcher) on completion, success or failure.
 #
 # Usage: heartbeat-ping.sh <job-name> <ok|failed> [message]
 # Writes: ~/projects/brickomations/local/heartbeat/<job-name>.json

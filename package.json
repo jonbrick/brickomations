@@ -23,7 +23,7 @@
     "sync:evening": "node cli/sync.js --tier=evening",
     "sync:hourly": "node cli/sync.js --tier=hourly",
     "daily-brief": "node cli/daily-brief.js",
-    "daily-records": "node cli/daily-records.js",
+    "meeting-links": "node cli/meeting-links.js",
     "collect": "node cli/collect-data.js",
     "update": "node cli/update-calendar.js",
     "summarize": "node cli/summarize-week.js",
