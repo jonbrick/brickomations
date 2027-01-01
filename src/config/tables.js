@@ -5,7 +5,7 @@
  * The table IDs live outside the repo (it's public), in one JSON file that
  * iCloud syncs to both Macs:
  *
- *   ~/Documents/brickography/config/notion-tables.json
+ *   ~/Documents/brickosystem/brickography/config/notion-tables.json
  *   (override with NOTION_TABLES_FILE)
  *
  *   {
@@ -34,6 +34,7 @@ const { getWeekAndYear } = require("../utils/date");
 const DEFAULT_TABLES_FILE = path.join(
   os.homedir(),
   "Documents",
+  "brickosystem",
   "brickography",
   "config",
   "notion-tables.json"
