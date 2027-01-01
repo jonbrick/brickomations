@@ -22,7 +22,7 @@ Personal data pipeline that automatically collects data from external sources (G
 │                                                                 │
 │   Full pipeline: refresh tokens, fetch API data → Notion,       │
 │   sync to Calendar, summarize, push/pull local JSON,            │
-│   sync to Brickocampus vault                                    │
+│   mirror personal projects to Brickography                      │
 └─────────────────────────────────────────────────────────────────┘
                               ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -71,7 +71,7 @@ yarn summarize         # Generate weekly summaries from calendar data
 yarn aggregate         # Aggregate weekly summaries into monthly recaps
 yarn push              # Push local JSON edits → Notion (delta-only)
 yarn pull              # Pull Notion + Calendar → local JSON
-yarn vault-sync        # Sync data to Brickocampus vault (diff-only)
+yarn vault-sync        # Mirror personal projects to Brickography (diff-only)
 ```
 
 ### Summaries & Reports

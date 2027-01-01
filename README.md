@@ -552,7 +552,7 @@ yarn summarize      # Generate weekly summaries from calendar data
 yarn aggregate      # Aggregate weekly summaries into monthly recaps
 yarn push           # Push local JSON edits → Notion (delta-only)
 yarn pull           # Pull Notion + Calendar → local JSON (data/*.json)
-yarn vault-sync     # Sync data to Brickocampus vault (diff-only)
+yarn vault-sync     # Mirror personal projects to Brickography (diff-only)
 ```
 
 All support `--auto` for non-interactive use (used by launchd automation).
