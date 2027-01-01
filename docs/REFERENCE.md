@@ -698,7 +698,7 @@ Full pipeline runs automatically via launchd: `tokens:refresh → collect → up
 | `yarn aggregate` | Aggregate weekly summaries into monthly recaps | Yes (`--auto` for non-interactive) |
 | `yarn push` | Push local JSON edits → Notion (delta-only) | Yes (`--auto` for non-interactive) |
 | `yarn pull` | Pull Notion + Calendar → `data/*.json` | Yes (`--auto` for non-interactive) |
-| `yarn vault-sync` | Sync data to Brickocampus vault (diff-only) | Yes (`--auto` for non-interactive) |
+| `yarn vault-sync` | Mirror personal projects to Brickography (diff-only) | Yes (`--auto` for non-interactive) |
 
 ### Year Generation
 

@@ -299,58 +299,42 @@ module.exports = {
     assert(/^2027 weeks/m.test(w27.stdout) && !/Week 53/.test(w27.stdout), w27.stdout);
   },
 
-  // --- mirrors: each year in its own folder; prune never crosses a year ---
+  // --- project mirrors: each year in its own folder; nothing in the vault ---
 
-  "vault-sync: 2027 never overwrites 2026, links carry the year folder": () => {
+  "vault-sync: projects only, 2027 never overwrites 2026, the vault is never written": () => {
     const { dataDir, root } = makeFixture();
     const vault = path.join(root, "vault-personal");
     const projects = path.join(root, "projects");
+    // BRICK_VAULT_PERSONAL_DIR is set on purpose: nothing may land there.
     const env = { BRICK_DATA_DIR: dataDir, BRICK_VAULT_PERSONAL_DIR: vault, BRICK_PROJECTS_DIR: projects };
     const r = run("cli/vault-sync.js", [], env);
     assertEqual(r.status, 0, r.stderr + r.stdout);
-    for (const y of [2026, 2027]) {
-      assert(fs.existsSync(path.join(vault, "retros", String(y), "week-01.md")), `${y} week-01`);
-      assert(fs.existsSync(path.join(vault, "goals", String(y), "be-healthy.md")), `${y} goal`);
-      assert(fs.existsSync(path.join(projects, String(y), "doing", "Shared title.md")), `${y} project`);
+    const fileFor = (y) => path.join(projects, String(y), "doing", "Shared title.md");
+    for (const [y, id] of [[2026, "p26"], [2027, "p27"]]) {
+      assert(fs.existsSync(fileFor(y)), `${y} project`);
+      const md = fs.readFileSync(fileFor(y), "utf8");
+      assert(md.includes(`notion_id: "${id}"`), `${y} holds its own row`);
+      assert(/^goals: \[/m.test(md) && !md.includes("[["), `${y} goals stay plain text`);
     }
-    assert(!fs.existsSync(path.join(vault, "retros", "week-01.md")), "nothing flat");
-    const goal27 = fs.readFileSync(path.join(vault, "goals", "2027", "be-healthy.md"), "utf8");
-    assert(goal27.includes("[[personal/high-level-goals/2027/health|health]]"), goal27);
-    assert(goal27.includes('notion_id: "g27"'), "2027 goal content");
-    const goal26 = fs.readFileSync(path.join(vault, "goals", "2026", "be-healthy.md"), "utf8");
-    assert(goal26.includes('notion_id: "g26"'), "2026 goal untouched by 2027");
+    assert(!fs.existsSync(vault), "no vault folder created");
+    assert(!/Retros|Goals:|High Level Goals|Goal Themes/.test(r.stdout), r.stdout);
+
+    // A second run changes nothing.
+    const hashes = [2026, 2027].map((y) => hashFile(fileFor(y)));
+    assertEqual(run("cli/vault-sync.js", [], env).status, 0, "second run");
+    [2026, 2027].forEach((y, i) => assertEqual(hashFile(fileFor(y)), hashes[i], `${y} unchanged`));
   },
 
-  "vault-sync: --prune works one year at a time and refuses an empty year": () => {
+  "vault-sync: --prune and unknown flags stop the run before anything is written": () => {
     const { dataDir, root } = makeFixture();
-    const vault = path.join(root, "vault-personal");
     const projects = path.join(root, "projects");
-    const env = { BRICK_DATA_DIR: dataDir, BRICK_VAULT_PERSONAL_DIR: vault, BRICK_PROJECTS_DIR: projects };
-    assertEqual(run("cli/vault-sync.js", [], env).status, 0, "first sync");
-    const files26 = [
-      path.join(vault, "retros", "2026", "week-01.md"),
-      path.join(vault, "goals", "2026", "be-healthy.md"),
-      path.join(projects, "2026", "doing", "Shared title.md"),
-    ];
-    const hashes26 = files26.map(hashFile);
-
-    // 2027 loses its goal in Notion; its mirror goes, 2026's same-slug file stays.
-    const life27 = path.join(dataDir, "2027", "life.json");
-    const l = JSON.parse(fs.readFileSync(life27, "utf8"));
-    l.goals = [];
-    l.personalProjects = [];
-    fs.writeFileSync(life27, JSON.stringify(l));
+    const env = { BRICK_DATA_DIR: dataDir, BRICK_PROJECTS_DIR: projects };
     const p = run("cli/vault-sync.js", ["--prune"], env);
-    assertEqual(p.status, 0, p.stderr + p.stdout);
-    assert(!fs.existsSync(path.join(vault, "goals", "2027", "be-healthy.md")), "2027 orphan pruned");
-    assert(!fs.existsSync(path.join(projects, "2027", "doing", "Shared title.md")), "2027 project orphan pruned");
-    files26.forEach((f, i) => assertEqual(hashFile(f), hashes26[i], f));
-
-    // An empty 2026 retro.json: prune refuses 2026, deletes nothing there.
-    fs.writeFileSync(path.join(dataDir, "2026", "retro.json"), JSON.stringify({ _meta: { year: 2026 }, personalWeekly: [], workWeekly: [] }));
-    const e = run("cli/vault-sync.js", ["--prune"], env);
-    assert(/2026: retro\.json is empty — nothing pruned for 2026/.test(e.stdout), e.stdout);
-    files26.forEach((f) => assert(fs.existsSync(f), `kept ${f}`));
+    assert(p.status !== 0, "--prune exits non-zero");
+    assert(/--prune was retired/.test(p.stderr), p.stderr);
+    const t = run("cli/vault-sync.js", ["--dryrun"], env);
+    assert(t.status !== 0, "a typo exits non-zero");
+    assert(!fs.existsSync(projects), "nothing written");
   },
 
   // --- the one-time move into 2026/ ---

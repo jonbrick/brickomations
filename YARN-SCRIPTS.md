@@ -147,13 +147,11 @@ cd ~/projects/brickomations && yarn push --auto --only=tasks
                             # no prompts
 
 cd ~/projects/brickomations && yarn vault-sync
-                            # Notion → markdown mirrors, one folder per year
-                            # in data/: retros/goals/high-level-goals/goal-themes
-                            # into the vault's personal/<type>/<year>/;
-                            # personal projects (frontmatter + page body)
-                            # into brickography/projects/<year>/<todo|doing|done>/.
-                            # --prune works one year at a time and skips a
-                            # year whose files are missing or empty.
+                            # Notion → markdown mirror of personal projects
+                            # (frontmatter + page body), one folder per year
+                            # in data/: brickography/projects/<year>/<todo|doing|done>/.
+                            # Goals listed by name. Writes nothing into the
+                            # vault. --dry-run previews; any other flag stops.
                             # Read-only copies — edit in Notion. no prompts
 ```
 
