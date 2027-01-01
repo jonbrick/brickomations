@@ -2,9 +2,9 @@
 /**
  * Journal Import CLI
  * Imports 5 Minute Journal exports into data/journal.json (which lives in
- * ~/Documents/brickography/ via the data/ symlink, outside the Obsidian vault).
+ * ~/Documents/brickosystem/brickography/ via the data/ symlink, outside the Obsidian vault).
  *
- * Inbox model (in iCloud Drive at ~/Documents/brickography/, synced across machines):
+ * Inbox model (in iCloud Drive at ~/Documents/brickosystem/brickography/, synced across machines):
  *   - Drop an unzipped 5MJ export into _journal-inbox/  (a dir containing index.json)
  *   - Run: yarn journal:import
  *   - The script reads the text into data/journal.json and moves the bulky
@@ -12,7 +12,7 @@
  *     the 5MJ app still holds the originals.
  *   - An empty inbox is a no-op: data/journal.json already holds every entry.
  *
- * _journal-inbox/ is a symlink to ~/Documents/brickography/ (iCloud Drive,
+ * _journal-inbox/ is a symlink to ~/Documents/brickosystem/brickography/ (iCloud Drive,
  * outside the vault), the same mechanism data/ uses — so brickomations stays
  * scripts-only and the journal data (Jon's manual exports) lives beside the
  * data cache.
