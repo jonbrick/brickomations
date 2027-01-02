@@ -10,7 +10,7 @@
 # Throttling: each alert key fires once. Re-alert only if the key changes
 # (next missed cycle, or new failure timestamp).
 #
-# Schedule (keep in sync with _automation/_automation-readme.md Schedule table):
+# Schedule (keep in sync with ~/Documents/brickosystem/_automation/_automation-readme.md Schedule table):
 #   brickomations-daily-brief   — 5:50 AM
 #   pull-linear                 — 5:20 AM + 9:00 PM (the full pull inside the
 #                                 morning / evening yarn sync tiers)

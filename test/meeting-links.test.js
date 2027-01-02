@@ -32,7 +32,7 @@ function summary(title, attendees) {
 
 // A vault where the owner (Pat Owner) has his own personal note, one personal
 // friend (Robin Friend), a registry with work people, an ignored bot, and a
-// corrections row for a misheard surname.
+// misheard surname listed as a registry alias.
 function fixture() {
   const v = fs.mkdtempSync(path.join(os.tmpdir(), "meeting-links-"));
   write(v, "work/cortex/people/People Registry.md", [
@@ -41,7 +41,7 @@ function fixture() {
     "- **Pat Owner** | email: `pat@example.com` | relationship: self | aliases: Pat, Owner, Pat Owner",
     "### peer",
     "- **Dana Worker** | email: `dana@example.com` | relationship: peer | aliases: Dana, Dana W",
-    "- **Lee Colleague** | email: `lee@example.com` | relationship: peer | aliases: Lee",
+    "- **Lee Colleague** | email: `lee@example.com` | relationship: peer | aliases: Lee, Lee Colleage",
     "## Triage",
     "- **Sam Waiting** | email: _unknown_ | source: 2030-02-01",
     "## Ignored",
@@ -51,13 +51,6 @@ function fixture() {
   write(v, "work/cortex/people/Dana Worker.md", "---\nname: Dana Worker\n---\n");
   write(v, "personal/people/Pat Owner.md", "---\nname: Pat Owner\naliases: [Pat]\n---\n");
   write(v, "personal/people/Robin Friend.md", "---\nname: Robin Friend\naliases: [Robin, Robbie Friend]\n---\n");
-  write(v, "_automation/claude/corrections.md", [
-    "| Heard | Correct | Context |",
-    "| ----- | ------- | ------- |",
-    "| Lee Colleage | Lee Colleague | misheard surname |",
-    "| Robbin | Robin | one word: a transcript fix, not a name |",
-    "",
-  ].join("\n"));
   write(v, "work/cortex/people/_review.md", "# Review\n\n- **Old Unknown** (no email) — seen 2030-01-01\n");
   return v;
 }
@@ -129,7 +122,7 @@ module.exports = {
     assertEqual(r.ownerOnly, 1, "bot + owner = owner-only");
   },
 
-  "corrections fix a misheard full name"() {
+  "a misheard full name in the registry aliases resolves"() {
     const v = fixture();
     write(v, `${SUM}/2030-03-04-Review-notes.md`, summary("Review", ["Pat Owner", "Lee Colleage"]));
     const r = run({ vault: v, since: SINCE });
