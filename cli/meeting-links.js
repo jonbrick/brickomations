@@ -21,8 +21,8 @@
  *   - only the owner listed (no calendar invite)        → nothing written
  *
  * Names resolve through the People Registry (names + aliases), the people
- * files, personal/people and _automation/claude/corrections.md. Full names
- * only: a one-word alias ("Mike") would collide, so it never matches. Names
+ * files and personal/people. A misheard full name ("Adam Tall") resolves when
+ * it's listed in the person's registry aliases. Full names only: a one-word alias ("Mike") would collide, so it never matches. Names
  * the registry lists under Ignored (bots, departed) are left out. A name
  * found nowhere is still wikilinked and gets one line in
  * work/cortex/people/_review.md.
@@ -67,7 +67,6 @@ const P = {
   registry: "work/cortex/people/People Registry.md",
   workPeople: "work/cortex/people",
   personalPeople: "personal/people",
-  corrections: "_automation/claude/corrections.md",
   review: "work/cortex/people/_review.md",
 };
 
@@ -150,20 +149,6 @@ function peopleNotes(dir) {
   });
 }
 
-// Heard → correct rows of corrections.md whose "heard" side is a full name
-// ("Adam Tall" → "Adam Tal"). One-word rows are transcript fixes, not names.
-function parseCorrections(text) {
-  const map = new Map();
-  for (const line of (text || "").split("\n")) {
-    const cells = line.split("|").map((c) => c.trim());
-    if (cells.length < 4 || !cells[1] || /^-+$/.test(cells[1]) || cells[1] === "Heard") continue;
-    for (const heard of cells[1].split("/").map((s) => s.trim())) {
-      if (isFullName(heard) && isFullName(cells[2])) map.set(key(heard), cells[2]);
-    }
-  }
-  return map;
-}
-
 /**
  * Everything needed to sort and link attendees, read once per run.
  *   self:     names that mean the owner (canonical + every alias, any length)
@@ -183,7 +168,6 @@ function loadPeople(vault) {
   if (!selfEntry) {
     throw new Error(`People Registry has no "relationship: self" entry (${P.registry}) — nothing written`);
   }
-  const corrections = parseCorrections(readIfExists(path.join(vault, P.corrections)));
   const self = new Set([selfEntry.name, ...selfEntry.aliases].map(key));
   const ownerLink = selfEntry.name;
 
@@ -217,7 +201,7 @@ function loadPeople(vault) {
   const review = readIfExists(path.join(vault, P.review)) || "";
   for (const m of review.matchAll(/^- \*\*(.+?)\*\*/gm)) triaged.add(key(m[1]));
 
-  return { self, ownerLink, known, personal, ignored, triaged, corrections };
+  return { self, ownerLink, known, personal, ignored, triaged };
 }
 
 /**
@@ -231,9 +215,8 @@ function classify(attendees, people) {
     const name = unquote(raw);
     if (!name) continue;
     if (people.self.has(key(name))) continue;
-    const fixed = people.corrections.get(key(name)) || name;
-    if (people.ignored.has(key(fixed))) continue;
-    others.push(fixed);
+    if (people.ignored.has(key(name))) continue;
+    others.push(name);
   }
   if (others.length === 0) return { domain: null, links: [], unknown: [] };
 
@@ -402,4 +385,4 @@ function main(argv) {
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
 
-module.exports = { run, classify, loadPeople, parseRegistry, parseCorrections, listSummaries, renderNote, existingNote };
+module.exports = { run, classify, loadPeople, parseRegistry, listSummaries, renderNote, existingNote };
